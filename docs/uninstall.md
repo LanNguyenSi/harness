@@ -23,9 +23,12 @@ for pre-`v0.24.0` installs; `HARNESS_HOME` and `--state` override it):
 The remaining items live under the Claude Code config dir `~/.claude/`,
 where `settings.json` itself lives:
 
-- Hook groups in `settings.json` whose every command starts with
-  `harness ` or `npx @lannguyensi/harness ` (a mixed group is left in
-  place with a warning).
+- Hook groups in `settings.json` whose every command is harness-owned,
+  in either form: the bare `harness ...` or `npx @lannguyensi/harness ...`
+  command, or the guarded `/bin/sh -c '...'` hook line `apply` writes
+  (see `docs/policy-packs/branch-protection.md`), which `uninstall`
+  unwraps to its `harness ...` command before matching (a mixed group is
+  left in place with a warning).
 - MCP servers named `agent-tasks`, `codebase-oracle`, `grounding-mcp`
   or any `tools.mcp[]` name in the manifest, both from `settings.json`
   and from the claude CLI user-scope registry (`~/.claude.json`, via
