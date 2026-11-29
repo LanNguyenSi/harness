@@ -18,7 +18,9 @@
 // expensive point to discover it. This gate runs the SAME extraction
 // (mirroring release.yml's awk pattern, see `extractVersionSection`
 // below) against package.json's version in CI, before the tag exists, so
-// a runaway section is caught during the PR instead.
+// a runaway section is caught during the PR instead. The gate also fails
+// when the version's section is missing or blank, which would publish an
+// empty release body.
 //
 // The ceiling below is deliberately well under GitHub's ~125,000-char
 // limit: the 0.57.0 section measured 110,880 characters at the time this
@@ -146,7 +148,8 @@ export function main(repoDir = process.cwd()) {
   const lines = extractVersionSectionLines(changelog, version);
   const size = measureExtractedSize(lines);
 
-  // Same test as release.yml's `grep -q '[^[:space:]]'` guard: a missing
+  // Same intent as release.yml's `grep -q '[^[:space:]]'` guard (at least as
+  // strict: JS `\S` also treats Unicode spaces as blank): a missing
   // heading and a heading followed only by blank lines both leave nothing
   // to publish. Failing here (ci.yml runs this before publish-npm.yml's
   // publish job) catches it before the version is on npm.

@@ -383,6 +383,13 @@ describe("literal heading match (script and release.yml awk agree)", () => {
     expect(runReleaseYmlAwk("2.0.0", changelog)).toBe("");
   });
 
+  it("does not match a prerelease heading `## [2.1.0-rc.1]` for 2.1.0 in either extractor", () => {
+    const changelog = ["## [2.1.0-rc.1]", "- rc only", "## [2.1.0]", "- real"].join("\n");
+
+    expect(extractVersionSectionLines(changelog, "2.1.0")).toEqual(["- real"]);
+    expect(runReleaseYmlAwk("2.1.0", changelog)).toBe("- real\n");
+  });
+
   it("does not match a version heading quoted inside a body line", () => {
     const changelog = ["## [1.0.0]", "- see ## [2.0.0] above", "- more"].join("\n");
 
@@ -427,6 +434,15 @@ describe("main requires a non-blank section", () => {
 
   it("FAIL when the heading is followed only by blank lines up to the next section", () => {
     writeFileSync(join(dir, "CHANGELOG.md"), ["## [Unreleased]", "", "## [9.9.9] - 2026-01-01", "", "  ", "\t", "## [0.1.0]", "- old"].join("\n"));
+
+    main(dir);
+
+    expect(process.exitCode).toBe(1);
+    expect(errorOutput()).toContain("9.9.9");
+  });
+
+  it("FAIL when only a prerelease heading `## [9.9.9-rc.1]` has a body", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), ["## [9.9.9-rc.1]", "- rc only", "## [0.1.0]", "- old"].join("\n"));
 
     main(dir);
 
