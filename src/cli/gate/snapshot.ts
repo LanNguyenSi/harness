@@ -632,7 +632,10 @@ export function planRestore(
   current: Record<string, unknown[]>,
   snapshot: GateDisableSnapshot,
 ): RestorePlan {
-  const hooks: Record<string, unknown[]> = {};
+  // Null-prototype, like `parseSettingsHooks`: an own `__proto__` event of the
+  // current file stays an own key of this copy instead of re-pointing its
+  // prototype, so `restoredSettingsText` writes the event back unchanged.
+  const hooks: Record<string, unknown[]> = Object.create(null) as Record<string, unknown[]>;
   const unpaired = new Map<string, unknown[]>();
   for (const [event, groups] of Object.entries(current)) {
     hooks[event] = groups.slice();
@@ -777,7 +780,11 @@ export function settingsHooksRefusal(settingsPath: string, failure: SettingsHook
  */
 export function parseSettingsHooks(doc: Record<string, unknown>): SettingsHooksParse {
   const rawHooks = doc["hooks"];
-  const hooks: Record<string, unknown[]> = {};
+  // Null-prototype: `JSON.parse` hands over a `hooks` object that can hold an
+  // own `__proto__` event key, and on a plain `{}` the assignment below would
+  // hit the inherited prototype setter instead of adding the key, so the event
+  // would vanish from `Object.keys` and from the settings written back.
+  const hooks: Record<string, unknown[]> = Object.create(null) as Record<string, unknown[]>;
   if (rawHooks === undefined) return { ok: true, hooks };
   if (rawHooks === null || typeof rawHooks !== "object" || Array.isArray(rawHooks)) {
     return { ok: false, reason: "hooks-not-object" };

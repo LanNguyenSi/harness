@@ -19,8 +19,10 @@ import {
   listLiveSnapshots,
   listSnapshots,
   missingLabel,
+  parseSettingsHooks,
   planRestore,
   readSnapshot,
+  restoredSettingsText,
   retireSnapshot,
   retiredSnapshotPath,
   supersedeSnapshot,
@@ -680,5 +682,36 @@ describe("retention on retire", () => {
     for (let n = 1; n <= 8; n++) fs.writeFileSync(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.restored.json`), "{}");
     expect(() => retireSnapshot(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(99)}.json`))).toThrow();
     expect(retiredNames()).toHaveLength(8);
+  });
+});
+
+describe("a `__proto__` event of the hooks map", () => {
+  // Fixtures are built as JSON strings: an object literal cannot carry an own
+  // `__proto__` key, and only `JSON.parse` produces the shape the gate reads.
+  const PROTO_GROUP = { matcher: "P", hooks: [{ command: "p" }] };
+
+  it("parseSettingsHooks keeps __proto__ as an own key of its record", () => {
+    const doc = JSON.parse(
+      `{"hooks":{"__proto__":[${JSON.stringify(PROTO_GROUP)}],"PreToolUse":[]}}`,
+    ) as Record<string, unknown>;
+    const r = parseSettingsHooks(doc);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(Object.keys(r.hooks)).toEqual(["__proto__", "PreToolUse"]);
+    expect(r.hooks["__proto__"]).toEqual([PROTO_GROUP]);
+    expect(Object.getPrototypeOf(r.hooks)).toBeNull();
+  });
+
+  it("planRestore carries a __proto__ event of the current file into its hooks copy", () => {
+    const current = JSON.parse(
+      `{"__proto__":[${JSON.stringify(PROTO_GROUP)}],"Stop":[{"matcher":"B","hooks":[{"command":"b"}]}]}`,
+    ) as Record<string, unknown[]>;
+    const plan = planRestore(
+      current,
+      validSnapshot({ removed: [{ event: "Stop", index: 1, group: { matcher: "S", hooks: [{ command: "s" }] } }] }),
+    );
+    expect(Object.keys(plan.hooks)).toEqual(["__proto__", "Stop"]);
+    expect(plan.hooks["__proto__"]).toEqual([PROTO_GROUP]);
+    expect(restoredSettingsText({ hooks: plan.hooks }, plan.hooks)).toContain('"__proto__"');
   });
 });

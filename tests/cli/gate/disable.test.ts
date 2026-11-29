@@ -709,3 +709,50 @@ describe("gateDisable: a live snapshot the file no longer matches", () => {
     expect(() => gateDisable({ settingsPath, matcher: "Task", now: T1 })).toThrow(`Move ${bad} aside`);
   });
 });
+
+describe("gateDisable: a `__proto__` event of the hooks map", () => {
+  // The settings fixture is written as a JSON string: an object literal
+  // cannot carry an own `__proto__` key, and only a parsed file reproduces
+  // the shape `JSON.parse` gives the gate.
+  const FOREIGN = { matcher: "Bash", hooks: [{ type: "command", command: "/proto-hook" }] };
+  const GATED = { matcher: "Edit|Write", hooks: [{ type: "command", command: "harness pack hook pre-tool-use" }] };
+
+  function writtenHookKeys(): { keys: string[]; hooks: Record<string, unknown> } {
+    const doc = JSON.parse(fs.readFileSync(settingsPath, "utf8")) as { hooks?: Record<string, unknown> };
+    return { keys: Object.keys(doc.hooks ?? {}), hooks: doc.hooks ?? {} };
+  }
+
+  it("keeps an unmatched __proto__ event in the written file and removes only the matched group beside it", () => {
+    fs.writeFileSync(
+      settingsPath,
+      `{"hooks":{"__proto__":[${JSON.stringify(FOREIGN)}],"PreToolUse":[${JSON.stringify(GATED)}]}}\n`,
+    );
+    const r = gateDisable({ settingsPath, matcher: "Edit|Write" });
+    if (r.mode !== "remove") throw new Error("expected the removal");
+    expect(r.removed.map((g) => `${g.event}[${g.index}]`)).toEqual(["PreToolUse[0]"]);
+    const written = writtenHookKeys();
+    expect(written.keys).toEqual(["__proto__"]);
+    expect(written.hooks["__proto__"]).toEqual([FOREIGN]);
+  });
+
+  it("removes a matched group of the __proto__ event like any other event's group", () => {
+    fs.writeFileSync(
+      settingsPath,
+      `{"hooks":{"__proto__":[${JSON.stringify(GATED)},${JSON.stringify(FOREIGN)}],"SessionStart":[${JSON.stringify(GATED)}]}}\n`,
+    );
+    const r = gateDisable({ settingsPath, matcher: "Edit|Write" });
+    if (r.mode !== "remove") throw new Error("expected the removal");
+    expect(r.removed.map((g) => `${g.event}[${g.index}]`)).toEqual(["SessionStart[0]", "__proto__[0]"]);
+    const written = writtenHookKeys();
+    expect(written.keys).toEqual(["__proto__"]);
+    expect(written.hooks["__proto__"]).toEqual([FOREIGN]);
+  });
+
+  it("drops the __proto__ key when the matcher removes all of its groups, as for any other event", () => {
+    fs.writeFileSync(settingsPath, `{"hooks":{"__proto__":[${JSON.stringify(GATED)}]}}\n`);
+    const r = gateDisable({ settingsPath, matcher: "Edit|Write" });
+    if (r.mode !== "remove") throw new Error("expected the removal");
+    expect(r.removed.map((g) => `${g.event}[${g.index}]`)).toEqual(["__proto__[0]"]);
+    expect(writtenHookKeys().keys).toEqual([]);
+  });
+});

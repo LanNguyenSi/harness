@@ -304,6 +304,31 @@ describe("uninstall — --apply", () => {
     expect(after).not.toHaveProperty("mcpServers");
   });
 
+  it("keeps a `__proto__` hook event in the settings it rewrites", async () => {
+    // Written as a JSON string: an object literal cannot carry an own
+    // `__proto__` key, and only a parsed file reproduces the shape the
+    // uninstall walk reads.
+    const FOREIGN = { matcher: "Bash", hooks: [{ type: "command", command: "/foreign-hook" }] };
+    const PROTO_GROUP = { matcher: "P", hooks: [{ type: "command", command: "/proto-hook" }] };
+    const GATED = { matcher: "Edit|Write", hooks: [{ type: "command", command: "harness policy intercept" }] };
+    fs.writeFileSync(
+      settingsPath,
+      `{"hooks":{"__proto__":[${JSON.stringify(PROTO_GROUP)}],"PreToolUse":[${JSON.stringify(FOREIGN)},${JSON.stringify(GATED)}]}}\n`,
+    );
+    const r = await uninstall({ homeDir, settingsPath, apply: true, mcpExec: execThrowsIfCalled() });
+    if (r.mode !== "apply") throw new Error("expected apply");
+    const hooks = readJson(settingsPath)["hooks"] as Record<string, unknown>;
+    // The kept events are written in sorted order, as the walk has always done.
+    expect(Object.keys(hooks)).toEqual(["PreToolUse", "__proto__"]);
+    expect(hooks["__proto__"]).toEqual([PROTO_GROUP]);
+    expect(hooks["PreToolUse"]).toEqual([FOREIGN]);
+    if (r.snapshotPath === null) throw new Error("expected a snapshot");
+    const snap = readJson(r.snapshotPath) as unknown as {
+      removedHookGroups: Array<{ event: string; index: number }>;
+    };
+    expect(snap.removedHookGroups.map((g) => `${g.event}[${g.index}]`)).toEqual(["PreToolUse[1]"]);
+  });
+
   it("on a clean system with no harness install, exits without writing anything", async () => {
     const r = await uninstall({ homeDir, settingsPath, apply: true, mcpExec: execThrowsIfCalled() });
     if (r.mode !== "apply") throw new Error("expected apply");

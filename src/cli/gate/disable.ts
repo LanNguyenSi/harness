@@ -282,7 +282,9 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
 
   const matcherPattern = opts.matcher;
   const removed: RemovedGroup[] = [];
-  const keptHooks: Record<string, unknown[]> = {};
+  // Null-prototype, like `parseSettingsHooks`: a kept `__proto__` event must
+  // stay an own key of this map so it survives into the settings.json written.
+  const keptHooks: Record<string, unknown[]> = Object.create(null) as Record<string, unknown[]>;
   for (const event of Object.keys(hooks).sort()) {
     const groups = hooks[event] ?? [];
     const kept: unknown[] = [];
