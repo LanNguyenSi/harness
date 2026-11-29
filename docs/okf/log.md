@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-11-29
+
+- 2026-11-29T15:24:05Z, #793: re-stamp of `gate-kill-switch.md` (the hooks maps of `parseSettingsHooks` and the write path are built with `Object.create(null)`, so a `__proto__` event key is kept as data). Re-read at HEAD: #793 already re-pointed the `disable.ts` and `snapshot.ts` line citations the added comment lines shifted; the doc makes no claim on how the hooks map is allocated, and its kill-switch claims are unchanged. No claim became false, only the timestamp changed.
+
 ## 2026-11-28
 
 - 2026-11-28T13:13:29Z, #789: `src/cli/gate/disable.ts` changed (the no-match error of `harness gate disable --matcher` gained a sentence pointing at `--settings <file>` when no `--settings` was given, through the new `applyTargetHint` and `settingsPathGiven`, which also replaces the inline check in `resolveSettingsPath`; the added helpers sit at the end of the file, so every cited line range above them is unchanged). `gate-kill-switch.md` already carried the hint sentence (added with #789); re-verified it against HEAD: the hint is empty when a settings path was given and otherwise names `harness apply --target <file>` and the command with `--settings <file>` and the same matcher. Also re-verified its `docs/policy-packs/branch-protection.md` claims (changed by #788: a new host-requirement subsection): the "Disable the gate (operator only)" heading, the `apply_patch` / `hooks = []` Codex recipe, the `enabled: false` line, the `Write|Edit` and `apply_patch` matchers and the no-ledger-tag, session-state or override-marker sentence are all still there; no claim false, no citation moved. Re-stamped. Check: `npx okf-kit check docs/okf`.
