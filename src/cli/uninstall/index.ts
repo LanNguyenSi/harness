@@ -906,7 +906,9 @@ function writeSettingsWithRemovals(
   removedMcpServers: RemovedMcpServer[];
 } {
   const removedHookGroups: RemovedHookGroup[] = [];
-  const keptHooks: Record<string, unknown[]> = {};
+  // Null-prototype, like `parseSettingsHooks`: a kept `__proto__` event must
+  // stay an own key of this map so it survives into the settings.json written.
+  const keptHooks: Record<string, unknown[]> = Object.create(null) as Record<string, unknown[]>;
 
   const ownedRefs = new Set(
     inventory.hookGroups.map((g) => `${g.event}\u0000${g.index}`),

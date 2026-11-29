@@ -782,3 +782,26 @@ describe("gate disable and enable cycles: retention", () => {
     expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
   });
 });
+
+describe("gateEnable — a `__proto__` event of the hooks map", () => {
+  // The fixture is written as a JSON string: an object literal cannot carry
+  // an own `__proto__` key, and only a parsed file reproduces the shape
+  // `JSON.parse` gives the gate.
+  const PROTO_GROUP = { matcher: "Bash", hooks: [{ type: "command", command: "/proto-hook" }] };
+  const GATED = { matcher: "Edit|Write", hooks: [{ type: "command", command: "harness pack hook pre-tool-use" }] };
+
+  it("keeps the __proto__ event unchanged through the disable it restores", () => {
+    const doc = JSON.parse(
+      `{"hooks":{"__proto__":[${JSON.stringify(PROTO_GROUP)}],"PreToolUse":[${JSON.stringify(GATED)}]}}`,
+    ) as Record<string, unknown>;
+    fs.writeFileSync(settingsPath, `${JSON.stringify(doc, null, 2)}\n`);
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Edit|Write" });
+    // The disable kept the event: the file it left holds it and nothing else.
+    expect(Object.keys(JSON.parse(fs.readFileSync(settingsPath, "utf8")).hooks)).toEqual(["__proto__"]);
+    const result = gateEnable({ settingsPath });
+    expect(result.mode).toBe("restored");
+    // The restore wrote the event back byte for byte, beside the group.
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+});
