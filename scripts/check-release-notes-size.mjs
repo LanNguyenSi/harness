@@ -43,18 +43,19 @@ export const CEILING = 115000;
 
 /**
  * Mirrors `.github/workflows/release.yml`'s extraction awk script,
- * `awk '/^## \[VERSION\]/{found=1; next} /^## \[/{found=0} found'`: the
- * section body between the version's own `## [VERSION]` heading line
- * (excluded) and the next `## [` heading (excluded). Empty string when
- * the heading is not found - same "extracts nothing, not an error"
- * behavior as the awk step, whose own "Fail on empty release notes" step
- * is release.yml's separate guard, not this function's job.
+ * `awk 'index($0, "## [" ENVIRON["VERSION"] "]") == 1 {found=1; next}
+ * /^## \[/{found=0} found'`: the section body between the version's own
+ * `## [VERSION]` heading line (excluded) and the next `## [` heading
+ * (excluded). Empty array when the heading is not found - same "extracts
+ * nothing, not an error" behavior as the awk step; `main` below turns an
+ * empty or blank section into a failure, release.yml's own "Fail on empty
+ * release notes" step is the at-tag backstop for the same condition.
  *
- * `version` is spliced into a regular expression the same way the awk
- * script splices it into an ERE (an unescaped `.` in the version matches
- * any character there too) - deliberately the same extraction, not a
- * stricter one, so this gate measures exactly what release.yml will
- * ship.
+ * The heading is matched as a literal prefix (`startsWith` here, `index()
+ * == 1` in awk), never as a regular expression: a version carrying regex
+ * metacharacters (`+build` metadata, or the `.` that used to match any
+ * character) is matched exactly, the same way on both sides, so this gate
+ * measures exactly what release.yml will ship.
  *
  * Returns the matched lines as an array (not yet joined) so callers can
  * measure the size the way release.yml's awk step actually produces it -
@@ -62,7 +63,7 @@ export const CEILING = 115000;
  * newline `array.join("\n")` alone would drop.
  */
 export function extractVersionSectionLines(changelogText, version) {
-  const heading = new RegExp(`^## \\[${version}\\]`);
+  const heading = `## [${version}]`;
   // A file that ends with a newline (the ordinary case) splits into one
   // MORE element than awk ever sees: "a\n".split("\n") is ["a", ""],
   // while awk's own newline-delimited records are just ["a"] - it does
@@ -78,7 +79,7 @@ export function extractVersionSectionLines(changelogText, version) {
   let found = false;
   const out = [];
   for (const line of lines) {
-    if (heading.test(line)) {
+    if (line.startsWith(heading)) {
       found = true;
       continue;
     }
@@ -144,6 +145,19 @@ export function main(repoDir = process.cwd()) {
 
   const lines = extractVersionSectionLines(changelog, version);
   const size = measureExtractedSize(lines);
+
+  // Same test as release.yml's `grep -q '[^[:space:]]'` guard: a missing
+  // heading and a heading followed only by blank lines both leave nothing
+  // to publish. Failing here (ci.yml runs this before publish-npm.yml's
+  // publish job) catches it before the version is on npm.
+  if (!lines.some((line) => /\S/.test(line))) {
+    console.error(
+      `check-release-notes-size: FAIL - CHANGELOG.md has no non-blank "## [${version}]" section for package.json's version ${version}. ` +
+        "Convert [Unreleased] into a `## [X.Y.Z] - YYYY-MM-DD` section before tagging (CONTRIBUTING.md, Releasing step 2).",
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   if (size > CEILING) {
     console.error(

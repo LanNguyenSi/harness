@@ -93,7 +93,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          awk '$0 ~ ("^## \\[" ENVIRON["VERSION"] "\\]") {found=1; next} /^## \[/{found=0} found' CHANGELOG.md > release_notes.md
+          awk 'index($0, "## [" ENVIRON["VERSION"] "]") == 1 {found=1; next} /^## \[/{found=0} found' CHANGELOG.md > release_notes.md
           echo "Release notes extracted for v$VERSION"
 
       - name: Fail on empty release notes

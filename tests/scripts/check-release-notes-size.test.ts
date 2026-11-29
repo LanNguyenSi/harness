@@ -359,3 +359,107 @@ describe("CLI spawn smoke test", () => {
     expect(threw.stderr).toContain("check-release-notes-size: FAIL");
   });
 });
+
+// The heading is matched as a literal prefix on both sides (the script's
+// `startsWith`, release.yml's awk `index($0, ...) == 1`), so a version with
+// regex metacharacters is found exactly and `.` is not a wildcard.
+describe("literal heading match (script and release.yml awk agree)", () => {
+  it("extracts the same 2 lines, byte length equal, for a +build version", () => {
+    const version = "2.1.0+build-5";
+    const changelog = ["## [Unreleased]", "", "## [2.1.0+build-5] - 2026-01-01", "- entry a", "- entry b", "## [2.0.0]", "- old"].join("\n");
+    const lines = extractVersionSectionLines(changelog, version);
+
+    const awkOutput = runReleaseYmlAwk(version, changelog);
+
+    expect(lines).toEqual(["- entry a", "- entry b"]);
+    expect(awkOutput.split("\n").filter((l) => l !== "")).toHaveLength(2);
+    expect(measureExtractedSize(lines)).toBe(Buffer.byteLength(awkOutput, "utf8"));
+  });
+
+  it("does not match 2.0.0 against a heading `## [2x0x0]` in either extractor", () => {
+    const changelog = ["## [2x0x0]", "- wrong section", "## [1.0.0]", "- old"].join("\n");
+
+    expect(extractVersionSectionLines(changelog, "2.0.0")).toEqual([]);
+    expect(runReleaseYmlAwk("2.0.0", changelog)).toBe("");
+  });
+
+  it("does not match a version heading quoted inside a body line", () => {
+    const changelog = ["## [1.0.0]", "- see ## [2.0.0] above", "- more"].join("\n");
+
+    expect(extractVersionSectionLines(changelog, "2.0.0")).toEqual([]);
+    expect(runReleaseYmlAwk("2.0.0", changelog)).toBe("");
+  });
+});
+
+describe("main requires a non-blank section", () => {
+  let dir: string;
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  let logSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "harness-check-release-notes-size-missing-"));
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", version: "9.9.9" }));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    process.exitCode = undefined;
+  });
+
+  function errorOutput(): string {
+    return errorSpy.mock.calls.map((callArgs: unknown[]) => callArgs.join(" ")).join("\n");
+  }
+
+  it("FAIL naming the version when no heading exists for it", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), ["## [Unreleased]", "- pending", "", "## [0.1.0]", "- old"].join("\n"));
+
+    main(dir);
+
+    expect(process.exitCode).toBe(1);
+    expect(errorOutput()).toContain("check-release-notes-size: FAIL");
+    expect(errorOutput()).toContain("9.9.9");
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it("FAIL when the heading is followed only by blank lines up to the next section", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), ["## [Unreleased]", "", "## [9.9.9] - 2026-01-01", "", "  ", "\t", "## [0.1.0]", "- old"].join("\n"));
+
+    main(dir);
+
+    expect(process.exitCode).toBe(1);
+    expect(errorOutput()).toContain("9.9.9");
+  });
+
+  it("FAIL when the heading is the last line of the file", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), "## [9.9.9]\n");
+
+    main(dir);
+
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("OK for a section whose only content line is not the first", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), ["## [9.9.9]", "", "- entry", "## [0.1.0]"].join("\n"));
+
+    main(dir);
+
+    expect(process.exitCode).toBeUndefined();
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("check-release-notes-size: OK"));
+  });
+
+  it("spawn smoke: a missing section exits non-zero", () => {
+    writeFileSync(join(dir, "CHANGELOG.md"), "## [Unreleased]\n- pending\n");
+
+    const threw = spawnExpectingFailure(process.execPath, [SCRIPT_PATH, dir], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    expect(threw.status).toBe(1);
+    expect(threw.stderr).toContain("9.9.9");
+  });
+});

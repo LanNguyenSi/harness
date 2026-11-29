@@ -88,7 +88,7 @@ Release prep, in order, on a branch/PR before tagging:
 1. `npm version --no-git-tag-version <newversion>` - bumps `package.json` (and `package-lock.json`) to `<newversion>` (e.g. `0.58.0`), without creating a git tag (the tag is pushed separately, once the release commit is merged); with no argument the command is a no-op.
 2. Insert the CHANGELOG heading - turn `## [Unreleased]` into `## [Unreleased]` (kept, empty) plus a new `## [X.Y.Z] - YYYY-MM-DD` heading above the prior release, carrying the accumulated entries.
 3. Update the README release sentence - ``The current release is `vX.Y.Z`.`` must name the same version as `package.json`.
-4. Run the checks below locally (they also run in CI): `npm run check:changelog-coverage`, `npm run check:readme-release-version`, `npm run check:release-notes-size`, plus the rest of `npm run typecheck && npm run build && npm test`.
+4. Run the checks below locally (they also run in CI): `npm run check:changelog-coverage`, `npm run check:readme-release-version`, `npm run check:release-notes-size` (fails on a missing or empty section for the version, or an oversized one), plus the rest of `npm run typecheck && npm run build && npm test`.
 5. Open the PR.
 6. Merge it.
 7. Read the merge commit's CI run to confirm it is green before tagging - a red merge-commit CI run means the release commit itself is broken.
