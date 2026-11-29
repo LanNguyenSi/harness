@@ -783,7 +783,7 @@ describe("gate disable and enable cycles: retention", () => {
   });
 });
 
-describe("gateEnable — a `__proto__` event of the hooks map", () => {
+describe("gateEnable: a `__proto__` event of the hooks map", () => {
   // The fixture is written as a JSON string: an object literal cannot carry
   // an own `__proto__` key, and only a parsed file reproduces the shape
   // `JSON.parse` gives the gate.
