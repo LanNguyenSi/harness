@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 import { apply } from "../../../src/cli/apply/index.js";
 import { run } from "../../../src/cli/index.js";
+import { CODEX_SNAPSHOT_BASENAME_PREFIX } from "../../../src/cli/gate/codex-snapshot.js";
 
 // Built from escapes only (check:no-raw-control-bytes): the real newline
 // and ESC characters exist only in memory, never in this source file.
@@ -102,5 +103,54 @@ describe("harness apply escapes control characters in printed warnings", () => {
     expect(code).toBe(0);
     const parsed = JSON.parse(out) as { warnings: string[] };
     expect(parsed.warnings.some((w) => w.includes(EVIL_HOOK_NAME))).toBe(true);
+  });
+
+  it("run() apply --install: a snapshot warning naming a control-character path prints as one escaped line", async () => {
+    // The snapshot warning embeds the codex config directory, which is
+    // operator-supplied text: LF + ESC in its name must not forge a line.
+    const codexConfig = path.join(tmpHome, "co\nwarning: forged\u001b[31m", "config.toml");
+    fs.mkdirSync(path.dirname(codexConfig), { recursive: true });
+    fs.writeFileSync(codexConfig, 'model = "x"\n');
+    const manifestPath = path.join(tmpHome, "harness.yaml");
+    const writeCodexManifest = (command: string): void => {
+      fs.writeFileSync(
+        manifestPath,
+        yamlStringify({
+          version: 1,
+          tools: { mcp: [], cli: [], skills: { enabled: [], source_dirs: [] }, builtin: { known: [] } },
+          memory: { directories: [] },
+          hooks: [{ name: "g", event: "PreToolUse", match: "Bash", command, blocking: "hard", budget_ms: 2000 }],
+          policies: [],
+          policy_packs: [],
+        }),
+      );
+    };
+    const cli = async (): Promise<{ err: string; code: number }> => {
+      let err = "";
+      const code = await run({
+        argv: ["apply", "--config", manifestPath, "--runtime", "codex", "--install", "--codex-config", codexConfig],
+        stdout: () => {
+          /* swallow */
+        },
+        stderr: (s) => {
+          err += s;
+        },
+      });
+      return { err, code };
+    };
+    writeCodexManifest("/usr/bin/true one");
+    expect((await cli()).code).toBe(0);
+    fs.writeFileSync(
+      path.join(path.dirname(codexConfig), `${CODEX_SNAPSHOT_BASENAME_PREFIX}2026-10-02T00-30-00.000Z.json`),
+      "{ not json",
+    );
+    writeCodexManifest("/usr/bin/true two");
+    const r = await cli();
+    expect(r.code).toBe(0);
+    const warningLines = r.err.split("\n").filter((line) => line.startsWith("warning:"));
+    expect(warningLines).toHaveLength(1);
+    expect(r.err).toContain("\\u000Awarning: forged\\u001B[31m");
+    expect(r.err).not.toContain("\u001b");
+    expect(r.err).not.toContain("\nwarning: forged");
   });
 });

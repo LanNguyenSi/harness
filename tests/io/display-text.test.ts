@@ -17,6 +17,14 @@ describe("escapeControlCharsForDisplay", () => {
     expect(escapeControlCharsForDisplay("a\u009bb")).toBe("a\\u009Bb");
   });
 
+  it("pins both range ends: the last control character is escaped, the first one outside is not", () => {
+    expect(escapeControlCharsForDisplay("\u001f")).toBe("\\u001F");
+    expect(escapeControlCharsForDisplay("\u009f")).toBe("\\u009F");
+    expect(escapeControlCharsForDisplay("\u0080")).toBe("\\u0080");
+    expect(escapeControlCharsForDisplay("\u0020")).toBe(" ");
+    expect(escapeControlCharsForDisplay("\u00a0")).toBe("\u00a0");
+  });
+
   it("escapes every control character of a run, in order, in one pass", () => {
     // The exact forge shape the CLI test pins: a newline that would open
     // a second line plus an escape sequence that would colorize it.
