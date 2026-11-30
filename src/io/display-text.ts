@@ -1,0 +1,57 @@
+// Visible escaping of control characters for ONE LINE of CLI display text
+// (warning lines printed by `harness apply` and its siblings).
+//
+// Why this exists and how it differs from `sanitizeProjectForDisplay`
+// (`src/io/project-name.ts`, which this module deliberately does NOT reuse
+// or extend): project names are screened at the SOURCE
+// (`isValidProjectName` rejects a control character, so an accepted name
+// never reaches a renderer with one) and only a REJECTED name is echoed,
+// stripped of the offending characters. Warning texts are the other shape:
+// they embed manifest-authored strings (hook names, MCP entry names and
+// env values, policy-pack paths) that are any non-empty string by schema
+// (`src/schema/hooks.ts` pins a hook name only as `z.string().min(1)`),
+// they are shown verbatim as the operator's own text, and the API value
+// (`ApplyResult.warnings`, and through it the `--json` output, which JSON
+// escapes on its own) keeps the raw characters. So the display form must
+// keep the text readable AND single-line: every control character is
+// REPLACED BY A VISIBLE `\uXXXX` escape rather than dropped, so a name
+// carrying a newline can neither forge a second `warning:` line nor send
+// terminal escapes to the operator's terminal, while the operator still
+// sees what the manifest actually says.
+//
+// LIVES IN src/io/ because the print sites are in the cli/ layer and the
+// helper must stay importable from below it (io-no-upward-imports,
+// `.dependency-cruiser.cjs`: io/ imports nothing from the upper layers;
+// the same relocation pattern the header of that file documents).
+
+/**
+ * Every C0 control character (U+0000 to U+001F, so NUL, TAB, LF, CR and
+ * ESC among them), DEL (U+007F), and every C1 control character (U+0080 to
+ * U+009F, NEL included) -- the same character class
+ * `src/io/project-name.ts` screens for project names, rendered rather
+ * than stripped here. A single `g`-flagged regex is safe with
+ * `String.prototype.replace` (which resets `lastIndex`); it is the
+ * `test`/`exec` pairing that needs the stateless twin there.
+ */
+const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/**
+ * Returns `text` with every control character (the class above) replaced
+ * by its visible escaped form: backslash, lower-case `u`, then the code
+ * point as FOUR UPPER-CASE HEX DIGITS (LF becomes the six characters
+ * `\u000A`, DEL `\u007F`, NEL `\u0085`). Everything else -- printable
+ * ASCII, non-ASCII letters, emoji, a literal backslash, an already-
+ * escaped-looking `\u0041` -- passes through byte-for-byte, and an empty
+ * string stays empty.
+ *
+ * Display-only by contract: callers escape at the PRINT site and keep the
+ * raw value in their data (the `harness apply` loops in
+ * `src/cli/register-setup-group.ts` print `warning: ${escapeControlCharsForDisplay(w)}`
+ * while `ApplyResult.warnings` and the `--json` output keep `w` raw).
+ */
+export function escapeControlCharsForDisplay(text: string): string {
+  return text.replace(
+    CONTROL_CHARS_GLOBAL,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`,
+  );
+}
