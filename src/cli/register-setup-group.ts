@@ -20,6 +20,7 @@ import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { detect as detectInit } from "./init/detect.js";
 import { init, isTemplate, KNOWN_TEMPLATES } from "./init/index.js";
 import { runInteractive } from "./init/interactive.js";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 
 export function registerSetupGroup(
   program: Command,
@@ -686,11 +687,17 @@ export function registerSetupGroup(
             stderr(`asset drift detected: ${d.entry.path} changed since last apply\n`);
           }
         }
+        // Display escaping only: the warning text can embed manifest
+        // authorship (a hook name, an MCP entry name, a path), so a
+        // control character there must neither forge a second `warning:`
+        // line nor write terminal escapes to the operator's terminal.
+        // `result.warnings` itself stays raw (the `--json` path above
+        // prints it through JSON's own escaping).
         for (const w of result.warnings) {
-          stderr(`warning: ${w}\n`);
+          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         for (const w of result.codexConfigInstall?.snapshotWarnings ?? []) {
-          stderr(`warning: ${w}\n`);
+          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         for (const h of result.restartHints) {
           stderr(`restart hint: ${h}\n`);
