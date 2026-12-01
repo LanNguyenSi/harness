@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-01
+
+- 2026-12-01T15:23:10Z, Re-stamped codex-adapter-parity-gaps.md and manifest-validation-scope.md after the warning-line escape: doctor format and add warning changes re-verified, the pack-expansion runtime claim and the add validation-scope citations hold.
+
 ## 2026-11-29
 
 - 2026-11-29T15:24:05Z, #793: re-stamp of `gate-kill-switch.md` (the hooks maps of `parseSettingsHooks` and the write path are built with `Object.create(null)`, so a `__proto__` event key is kept as data). Re-read at HEAD: #793 already re-pointed the `disable.ts` and `snapshot.ts` line citations the added comment lines shifted; the doc makes no claim on how the hooks map is allocated, and its kill-switch claims are unchanged. No claim became false, only the timestamp changed.
