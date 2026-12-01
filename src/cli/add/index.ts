@@ -128,9 +128,15 @@ export async function add(action: AddEntry, opts: AddOptions = {}): Promise<AddR
 
   const warnings: string[] = [];
   if (preExistingErrors.length > 0) {
-    const lines = preExistingErrors.map(fmtDiagnostic).join("\n");
+    // One entry per line (header first, then one diagnostic per entry),
+    // never one joined string: each entry prints as its own escaped
+    // `warning:` line and every array-carrying output keeps one entry per
+    // line. A diagnostic whose text carries a newline stays ONE entry, so
+    // the escaping at the print sites turns that newline into visible
+    // `\uXXXX` text inside its own line instead of a forged second line.
     warnings.push(
-      `harness manifest has ${preExistingErrors.length} pre-existing asset error(s) unrelated to this add; run \`harness validate\` to see them:\n${lines}`,
+      `harness manifest has ${preExistingErrors.length} pre-existing asset error(s) unrelated to this add; run \`harness validate\` to see them:`,
+      ...preExistingErrors.map(fmtDiagnostic),
     );
   }
 

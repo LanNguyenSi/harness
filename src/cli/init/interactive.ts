@@ -25,6 +25,7 @@ import { select, confirm, input, checkbox } from "@inquirer/prompts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resolveHomeDir } from "../../runtime/home-dir.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { HermeticSpawnViolationError } from "../../runtime/hermetic-spawn-guard.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
 import {
@@ -342,7 +343,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
           `\nWire-now did not write ${o.claudeSettingsPath} (outcome: ${r.outcome}). Retry manually:\n  ${recoveryHint}\n`,
         );
       }
-      for (const hint of r.restartHints) o.stderr(`restart hint: ${hint}\n`);
+      for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
       const outcome: RuntimeApplyOutcome = { runtime: "claude-code", apply: r };
       if (!r.targetWritten && !r.targetInSync) {
         outcome.recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
@@ -407,8 +408,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
     } else {
       o.stderr(`codex config already up to date at ${writtenPath}\n`);
     }
-    for (const w of install?.snapshotWarnings ?? []) o.stderr(`warning: ${w}\n`);
-    for (const hint of r.restartHints) o.stderr(`restart hint: ${hint}\n`);
+    for (const w of install?.snapshotWarnings ?? []) o.stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+    for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
     const recoveryHint = `harness apply --runtime codex --install${codexConfigFlag(o.codexConfigPath, "--codex-config")}`;
     return { runtime: "codex", apply: r, recoveryHint };
   } catch (err) {
@@ -574,7 +575,7 @@ function migrateDeadSettingsMcpBlock(
     parsed = JSON.parse(raw);
   } catch {
     o.stderr(
-      `\n⚠ ${o.claudeSettingsPath} is not valid JSON; skipped the dead mcpServers cleanup. Fix the file and re-run \`harness init --interactive\`.\n`,
+      `\n⚠ ${escapeControlCharsForDisplay(o.claudeSettingsPath)} is not valid JSON; skipped the dead mcpServers cleanup. Fix the file and re-run \`harness init --interactive\`.\n`,
     );
     return [];
   }
@@ -653,7 +654,7 @@ async function wireClaudeMcp(
     );
     return;
   }
-  for (const w of loaded.warnings) o.stderr(`mcp warning: ${w}\n`);
+  for (const w of loaded.warnings) o.stderr(`mcp warning: ${escapeControlCharsForDisplay(w)}\n`);
 
   // D-107: GC eligibility is manifest-provenance-based ONLY — current
   // manifest names ∪ the pre-apply `.last-apply` snapshot's names.
@@ -700,7 +701,7 @@ async function wireClaudeMcp(
   if (ensureResult.gc?.registryReadError) {
     o.stderr(
       "⚠ Could not read the claude CLI user-scope registry to garbage-collect stale MCP " +
-        `servers: ${ensureResult.gc.registryReadError}\n`,
+        `servers: ${escapeControlCharsForDisplay(ensureResult.gc.registryReadError)}\n`,
     );
   }
 
@@ -1463,7 +1464,7 @@ async function runCustomProfile(rc: RunCustomOpts): Promise<InteractiveResult> {
   const selection: CustomSelection = { packs, mcps, memoryDir: memoryDir.trim() };
   const composed = composeCustom(selection);
   for (const w of composed.warnings) {
-    stderr(`composer warning: ${w}\n`);
+    stderr(`composer warning: ${escapeControlCharsForDisplay(w)}\n`);
   }
 
   const confirmWrite = await prompts.confirm({

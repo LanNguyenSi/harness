@@ -9,6 +9,7 @@ import type { DoctorTarget } from "./doctor/types.js";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { isListCategory, list, type ListCategory } from "./list.js";
 import { formatReport, validate } from "./validate/index.js";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import {
   REMOVED_DESCRIBE_PILLARS,
   REMOVED_LIST_CATEGORIES,
@@ -235,7 +236,7 @@ export function registerInspectGroup(
             stdout(r.output);
           }
           for (const w of r.warnings) {
-            stderr(`warning: ${w}\n`);
+            stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
           }
           if (r.hasDrift) throw new HarnessExitError("", EX_FAIL);
           return;
@@ -247,7 +248,7 @@ export function registerInspectGroup(
         });
         // Override-layer diagnostics go to stderr so stdout stays a clean
         // diff for piping (task b2660f9e).
-        for (const w of result.warnings) stderr(`harness diff: ${w}\n`);
+        for (const w of result.warnings) stderr(`harness diff: ${escapeControlCharsForDisplay(w)}\n`);
         stdout(result.output);
       },
     );

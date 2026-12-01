@@ -48,6 +48,19 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/g;
  * raw value in their data (the `harness apply` loops in
  * `src/cli/register-setup-group.ts` print `warning: ${escapeControlCharsForDisplay(w)}`
  * while `ApplyResult.warnings` and the `--json` output keep `w` raw).
+ *
+ * Callers (the warning / hint / drift print lines routed so far; some
+ * `harness doctor` status lines and the `harness init` wizard's MCP wiring
+ * blocks are not routed yet):
+ * `src/cli/register-setup-group.ts` (add, export, adopt, apply drift and
+ * lock drift, restart hints), `src/cli/register-inspect-group.ts`
+ * (`harness diff --since-apply` warnings, `diff` override warnings),
+ * `src/cli/uninstall/register.ts` (inventory warnings, the Codex block
+ * warning), `src/cli/init/interactive.ts` (restart hints, snapshot
+ * warnings, MCP and composer warnings, the not-valid-JSON note),
+ * `src/cli/doctor/format.ts` (the `⚠` lines it renders; the report object
+ * stays raw) and `src/cli/retention.ts` (the default warn sink; an
+ * injected `warn` callback receives the raw message).
  */
 export function escapeControlCharsForDisplay(text: string): string {
   return text.replace(

@@ -152,7 +152,7 @@ export function registerSetupGroup(
   async function runAdd(action: AddEntry, opts: { config?: string; dryRun?: boolean }): Promise<void> {
     const result = await add(action, { configPath: opts.config, dryRun: opts.dryRun });
     for (const w of result.warnings) {
-      stderr(`warning: ${w}\n`);
+      stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
     }
     if (opts.dryRun) {
       stdout(result.diff);
@@ -328,7 +328,7 @@ export function registerSetupGroup(
           outputPath: options.output,
         });
         for (const w of result.warnings) {
-          stderr(`warning: ${w}\n`);
+          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         if (result.wroteTo === null) {
           stdout(result.output);
@@ -355,19 +355,21 @@ export function registerSetupGroup(
       const result = await adopt(file, { configPath: options.config, yes: options.yes });
       if (result.deadSettingsMcpNames.length > 0) {
         stderr(
-          `⚠ ${file} has a dead \`mcpServers\` block (${result.deadSettingsMcpNames.join(", ")}); ` +
+          `⚠ ${escapeControlCharsForDisplay(file)} has a dead \`mcpServers\` block (${escapeControlCharsForDisplay(result.deadSettingsMcpNames.join(", "))}); ` +
             "Claude Code does not read this file for MCP registration — adopt diffed against the " +
             "effective registry instead. Safe to remove by hand.\n",
         );
       }
       if (result.registryReadError !== undefined) {
         stderr(
-          `⚠ could not read the Claude Code MCP registry: ${result.registryReadError}; ` +
+          `⚠ could not read the Claude Code MCP registry: ${escapeControlCharsForDisplay(result.registryReadError)}; ` +
             "treated as empty for MCP drift purposes.\n",
         );
       }
       if (result.outcome === "no-drift") {
-        stdout(`nothing to adopt (no drift between ${file} and ${result.manifestPath})\n`);
+        stdout(
+          `nothing to adopt (no drift between ${escapeControlCharsForDisplay(file)} and ${escapeControlCharsForDisplay(result.manifestPath)})\n`,
+        );
         return;
       }
       if (result.outcome === "declined") {
@@ -543,9 +545,9 @@ export function registerSetupGroup(
         if (result.outcome === "lock-drift-refuse") {
           for (const d of result.lockDrift) {
             if (d.reason === "missing") {
-              stderr(`asset drift detected: ${d.entry.path} missing since last apply\n`);
+              stderr(`asset drift detected: ${escapeControlCharsForDisplay(d.entry.path)} missing since last apply\n`);
             } else {
-              stderr(`asset drift detected: ${d.entry.path} changed since last apply\n`);
+              stderr(`asset drift detected: ${escapeControlCharsForDisplay(d.entry.path)} changed since last apply\n`);
             }
           }
           stderr(
@@ -557,7 +559,7 @@ export function registerSetupGroup(
         if (result.outcome === "drift-refuse") {
           for (const f of result.files) {
             if (f.diff) {
-              stderr(`drift detected in ${f.path}:\n`);
+              stderr(`drift detected in ${escapeControlCharsForDisplay(f.path)}:\n`);
               stderr(f.diff);
               if (!f.diff.endsWith("\n")) stderr("\n");
             }
@@ -682,9 +684,9 @@ export function registerSetupGroup(
 
         for (const d of result.lockDrift) {
           if (d.reason === "missing") {
-            stderr(`asset drift detected: ${d.entry.path} missing since last apply\n`);
+            stderr(`asset drift detected: ${escapeControlCharsForDisplay(d.entry.path)} missing since last apply\n`);
           } else {
-            stderr(`asset drift detected: ${d.entry.path} changed since last apply\n`);
+            stderr(`asset drift detected: ${escapeControlCharsForDisplay(d.entry.path)} changed since last apply\n`);
           }
         }
         // Display escaping only: the warning text can embed manifest
@@ -700,7 +702,7 @@ export function registerSetupGroup(
           stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         for (const h of result.restartHints) {
-          stderr(`restart hint: ${h}\n`);
+          stderr(`restart hint: ${escapeControlCharsForDisplay(h)}\n`);
         }
       },
     );

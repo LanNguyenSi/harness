@@ -37,6 +37,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 
 /** How many of each family stay: the newest five. The recovery hints in the
  * gate and apply messages name "the most recent" backup, which stays. */
@@ -70,7 +71,7 @@ interface Candidate {
 }
 
 function defaultWarn(message: string): void {
-  process.stderr.write(`warning: ${message}\n`);
+  process.stderr.write(`warning: ${escapeControlCharsForDisplay(message)}\n`);
 }
 
 /** A warn callback that cannot throw: pruning never fails its caller. */
