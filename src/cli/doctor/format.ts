@@ -2,6 +2,7 @@ import type { DoctorReport, McpProbeResult } from "./types.js";
 import { VERSION } from "../../version.js";
 import { projectRejectionWarns } from "../../probes/memory.js";
 import { sanitizeProjectForDisplay } from "../../io/project-name.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 
 function mcpLines(r: McpProbeResult, shallow: boolean): string[] {
   switch (r.outcome.kind) {
@@ -62,7 +63,7 @@ function formatManifestSection(report: DoctorReport): string[] {
     `  ✓ ${report.manifest.topLevelKeysPresent} top-level keys present, all required present`,
   );
   for (const w of report.manifest.warnings) {
-    out.push(`  ⚠ ${w}`);
+    out.push(`  ⚠ ${escapeControlCharsForDisplay(w)}`);
   }
   return out;
 }
@@ -81,7 +82,8 @@ function formatEnvironmentSection(report: DoctorReport): string[] {
   if (!binShown && !harnessShown && host === undefined) return [];
   const out: string[] = ["", "Environment"];
   if (harness !== undefined && harnessShown) out.push(`  ✗ harness binary: ${harness.message}`);
-  if (host !== undefined) out.push(`  ⚠ branch-protection hook host: ${host.message}`);
+  if (host !== undefined)
+    out.push(`  ⚠ branch-protection hook host: ${escapeControlCharsForDisplay(host.message)}`);
   if (bin !== undefined && binShown) {
     out.push(
       `  ${bin.status === "error" ? "✗" : "⚠"} npm global bin (${bin.binDir}) is not on PATH`,
@@ -185,7 +187,7 @@ function formatMemorySection(report: DoctorReport): string[] {
         out.push(`  ℹ memory directory pattern: ${d.path} (resolved per-project at runtime)`);
       }
     } else if (!d.exists) {
-      out.push(`  ⚠ memory directory missing: ${d.path}`);
+      out.push(`  ⚠ memory directory missing: ${escapeControlCharsForDisplay(d.path)}`);
     }
   }
   if (report.memory.staleMemories.length > 0) {
@@ -214,7 +216,7 @@ function formatHooksSection(report: DoctorReport): string[] {
     out.push(`  ${marker} ${h.name}  ${h.event}, blocking: ${h.blocking}${tail}`);
     if (h.version) {
       const vMarker = h.version.status === "ok" ? "✓" : "⚠";
-      out.push(`      ${vMarker} version: ${h.version.message}`);
+      out.push(`      ${vMarker} version: ${escapeControlCharsForDisplay(h.version.message)}`);
     }
   }
   if (report.hooks.length === 0) out.push(`  (no hooks declared)`);
@@ -241,7 +243,7 @@ function formatPackExpansionRuntimeSection(report: DoctorReport): string[] {
   return [
     "",
     `Pack expansion runtime: ${runtime} (${how})${prior}`,
-    ...(warning !== undefined ? [`  warning: ${warning}`] : []),
+    ...(warning !== undefined ? [`  warning: ${escapeControlCharsForDisplay(warning)}`] : []),
   ];
 }
 
@@ -279,13 +281,17 @@ function formatPolicyPacksSection(report: DoctorReport): string[] {
     );
   }
   for (const gap of versionGaps) {
-    out.push(`  ⚠ ${gap.name}.min_version  ${gap.message}`);
+    out.push(
+      `  ⚠ ${escapeControlCharsForDisplay(gap.name)}.min_version  ${escapeControlCharsForDisplay(gap.message)}`,
+    );
     out.push(
       `      builtin packs ship with harness and have no separate version to check, so this floor cannot be enforced. Remove \`min_version\` from this \`policy_packs\` entry.`,
     );
   }
   for (const drift of uxDrift) {
-    out.push(`  ⚠ ${drift.name}.config.${drift.fields.join("/")}  ${drift.message}`);
+    out.push(
+      `  ⚠ ${escapeControlCharsForDisplay(drift.name)}.config.${escapeControlCharsForDisplay(drift.fields.join("/"))}  ${escapeControlCharsForDisplay(drift.message)}`,
+    );
   }
   return out;
 }
@@ -332,7 +338,7 @@ function formatGroundingSection(report: DoctorReport): string[] {
   if (g.warnings.length === 0) {
     out.push("  ✓ ledger path writable; grounding: projects EVIDENCE_LEDGER_DB onto grounding-mcp");
   } else {
-    for (const w of g.warnings) out.push(`  ⚠ ${w}`);
+    for (const w of g.warnings) out.push(`  ⚠ ${escapeControlCharsForDisplay(w)}`);
   }
   return out;
 }
@@ -387,7 +393,7 @@ function formatClaudeMcpSection(report: DoctorReport): string[] {
       }
       break;
   }
-  for (const w of c.warnings) out.push(`  ⚠ ${w}`);
+  for (const w of c.warnings) out.push(`  ⚠ ${escapeControlCharsForDisplay(w)}`);
   return out;
 }
 

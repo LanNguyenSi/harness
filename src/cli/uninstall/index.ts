@@ -1076,11 +1076,17 @@ async function removeRegisteredMcpServers(
 }
 
 /**
- * Append a single warning (mutating `inventory.warnings` in place) when one
- * or more `removeRegisteredMcpServers` calls didn't end in "removed"/
- * "not-found" — covers `cli-missing` (D-001 pattern: warn + copy-pasteable
- * commands, never a hard fail) as well as any other non-fatal outcome
- * (timeout, genuine error). No-op when every candidate succeeded.
+ * Append one warning entry per line (mutating `inventory.warnings` in
+ * place: header, one line per server, the "Remove them yourself:" line,
+ * one line per manual command) when one or more
+ * `removeRegisteredMcpServers` calls didn't end in "removed"/
+ * "not-found" - covers `cli-missing` (D-001 pattern: warn +
+ * copy-pasteable commands, never a hard fail) as well as any other
+ * non-fatal outcome (timeout, genuine error). No-op when every candidate
+ * succeeded. Never one joined string: each entry prints as its own
+ * escaped `warning:` line, and a server name carrying a newline stays
+ * ONE entry, so the print-site escaping turns that newline into visible
+ * `\uXXXX` text inside its own line instead of a forged second line.
  */
 function appendMcpRegistryWarnings(
   inventory: UninstallInventory,
@@ -1089,13 +1095,11 @@ function appendMcpRegistryWarnings(
   const problems = removals.filter((r) => r.status !== "removed" && r.status !== "not-found");
   if (problems.length === 0) return;
   inventory.warnings.push(
-    [
-      `could not deregister ${problems.length} harness-owned MCP server(s) from the user-scope ` +
-        `registry (${inventory.mcpRegistryPath}) via \`claude mcp remove\`:`,
-      ...problems.map((r) => `  ${r.name}: ${r.status} — ${r.message || "(no message)"}`),
-      "Remove them yourself:",
-      ...manualRemoveLines(problems.map((r) => r.name)).map((l) => `  ${l}`),
-    ].join("\n"),
+    `could not deregister ${problems.length} harness-owned MCP server(s) from the user-scope ` +
+      `registry (${inventory.mcpRegistryPath}) via \`claude mcp remove\`:`,
+    ...problems.map((r) => `  ${r.name}: ${r.status} — ${r.message || "(no message)"}`),
+    "Remove them yourself:",
+    ...manualRemoveLines(problems.map((r) => r.name)).map((l) => `  ${l}`),
   );
 }
 

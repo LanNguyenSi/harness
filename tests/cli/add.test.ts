@@ -217,10 +217,12 @@ describe("add — asset gate baseline diff", () => {
     );
 
     expect(result.applied).toBe(true);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain("1 pre-existing asset error");
-    expect(result.warnings[0]).toContain("definitely-not-installed-xyz");
-    expect(result.warnings[0]).toContain("harness validate");
+    // One entry per line: the header plus the single diagnostic line.
+    expect(result.warnings).toHaveLength(2);
+    const text = result.warnings.join("\n");
+    expect(text).toContain("1 pre-existing asset error");
+    expect(text).toContain("definitely-not-installed-xyz");
+    expect(text).toContain("harness validate");
   });
 
   it("names the written policy_packs index in a pre-existing pack error after a dropped pack (task 4ee45b99)", async () => {

@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import * as fs from "node:fs";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { codexBlockWarning, codexRemovalStep, uninstall, UninstallError } from "./index.js";
 
 export function registerUninstall(
@@ -70,7 +71,7 @@ export function registerUninstall(
               : `${inv.stateDir} (state) + ${inv.homeDir} (settings)`;
           if (nothing) {
             stdout(`no harness install found under ${rootsLabel}; nothing to do.\n`);
-            for (const w of inv.warnings) stderr(`warning: ${w}\n`);
+            for (const w of inv.warnings) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
             return;
           }
           stdout(
@@ -113,7 +114,7 @@ export function registerUninstall(
           } else {
             stdout(`\nPass --apply to remove the above. This is a dry-run.\n`);
           }
-          for (const w of inv.warnings) stderr(`warning: ${w}\n`);
+          for (const w of inv.warnings) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
           return;
         }
         if (result.mode === "restore") {
@@ -134,9 +135,9 @@ export function registerUninstall(
           stdout(
             `\nTo finish: \`npm uninstall -g @lannguyensi/harness\` (uninstall does not touch the npm install).\n`,
           );
-          for (const w of inv.warnings) stderr(`warning: ${w}\n`);
+          for (const w of inv.warnings) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
           if (inv.codexBlockPresent && inv.codexConfigPath !== null) {
-            stderr(`warning: ${codexBlockWarning(inv.codexConfigPath)}\n`);
+            stderr(`warning: ${escapeControlCharsForDisplay(codexBlockWarning(inv.codexConfigPath))}\n`);
           }
           return;
         }
@@ -200,9 +201,9 @@ export function registerUninstall(
             `\nTo finish: \`npm uninstall -g @lannguyensi/harness\` (uninstall does not touch the npm install).\n`,
           );
         }
-        for (const w of inv.warnings) stderr(`warning: ${w}\n`);
+        for (const w of inv.warnings) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         if (inv.codexBlockPresent && inv.codexConfigPath !== null) {
-          stderr(`warning: ${codexBlockWarning(inv.codexConfigPath)}\n`);
+          stderr(`warning: ${escapeControlCharsForDisplay(codexBlockWarning(inv.codexConfigPath))}\n`);
         }
       } catch (err) {
         if (err instanceof UninstallError) {
