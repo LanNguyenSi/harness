@@ -83,34 +83,33 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * the join; the report object stays raw) and `src/cli/retention.ts` (the default warn sink; an
  * injected `warn` callback receives the raw message).
  *
-   * The last print site, `src/cli/index.ts`'s `run()` catch: the
-   * `HarnessExitError` line and the unexpected-error fallback escape with
-   * `escapeControlCharsPerLineForDisplay` below, a `ManifestParseError` that
-   * reaches the unexpected-error branch is rebuilt from its escaped issues by
-   * `formatManifestValidationIssues` (`src/cli/manifest-validation-text.ts`)
-   * and an `OverrideMergeError` message there is escaped whole with this
-   * function (one line), while `buildProgram`
-   * escapes Commander's error messages fully in its `outputError` hook (the one
-   * text that quotes an argv token, so its LF must not stay a separator) and its
-   * writeErr sink per line (help-on-error keeps its line layout). That per-line
-   * pass neutralises every control, bidi and separator character while keeping
-   * each message's own line breaks, WHICH MAKES PER-SITE ESCAPING THE LOAD-
-   * BEARING GUARANTEE: a value interpolated into a message WITHOUT escaping at
-   * its own site can still split a line at the choke point, because LF is kept
-   * there as a separator. Every site that repeats a value therefore escapes it
-   * (the manifest-validation re-raises in `src/cli/loader.ts`,
-   * `src/cli/diff/index.ts` and `src/cli/pack/reseed.ts` rebuild their text from
-   * `err.issues` through the escaping formatter in
-   * `src/cli/manifest-validation-text.ts`, since a zod issue message quotes a
-   * file-supplied key), and every such site has a test that drives it with an
-   * LF-carrying value — except the sites whose value cannot carry an LF by
-   * construction (the reseed available-entries list
-   * `src/cli/pack/reseed.ts:76` and the apply policy-pack issue lines
-   * `src/cli/apply/apply.ts:828`, whose pack names a schema regex pins to
-   * `[A-Za-z0-9._-]`, and the init template label
-   * `src/cli/init/index.ts:98`, a code-side template name): those escape as
-   * defence in depth and are not tested.
-
+ * The last print site, `src/cli/index.ts`'s `run()` catch: the
+ * `HarnessExitError` line and the unexpected-error fallback escape with
+ * `escapeControlCharsPerLineForDisplay` below, a `ManifestParseError` that
+ * reaches the unexpected-error branch is rebuilt from its escaped issues by
+ * `formatManifestValidationIssues` (`src/cli/manifest-validation-text.ts`)
+ * and an `OverrideMergeError` message there is escaped whole with this
+ * function (one line), while `buildProgram`
+ * escapes Commander's error messages fully in its `outputError` hook (the one
+ * text that quotes an argv token, so its LF must not stay a separator) and its
+ * writeErr sink per line (help-on-error keeps its line layout). That per-line
+ * pass neutralises every control, bidi and separator character while keeping
+ * each message's own line breaks, WHICH MAKES PER-SITE ESCAPING THE LOAD-
+ * BEARING GUARANTEE: a value interpolated into a message WITHOUT escaping at
+ * its own site can still split a line at the choke point, because LF is kept
+ * there as a separator. Every site that repeats a value therefore escapes it
+ * (the manifest-validation re-raises in `src/cli/loader.ts`,
+ * `src/cli/diff/index.ts` and `src/cli/pack/reseed.ts` rebuild their text from
+ * `err.issues` through the escaping formatter in
+ * `src/cli/manifest-validation-text.ts`, since a zod issue message quotes a
+ * file-supplied key), and every such site has a test that drives it with an
+ * LF-carrying value, except the sites whose value cannot carry an LF by
+ * construction (the reseed available-entries list
+ * `src/cli/pack/reseed.ts:76` and the apply policy-pack issue lines
+ * `src/cli/apply/apply.ts:828`, whose pack names a schema regex pins to
+ * `[A-Za-z0-9._-]`, and the init template label
+ * `src/cli/init/index.ts:98`, a code-side template name): those escape as
+ * defence in depth and are not tested.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * wizard relays as a multi-line block; fixed text and enum values such as
