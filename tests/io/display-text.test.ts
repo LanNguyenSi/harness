@@ -50,4 +50,53 @@ describe("escapeControlCharsForDisplay", () => {
     // the helper never interprets, only renders.
     expect(escapeControlCharsForDisplay("\\u0041")).toBe("\\u0041");
   });
+
+  // Bidi and line-separator class. Every character is written as a `\u`
+  // escape in this source, never as a raw character.
+  it("renders each bidi mark, embedding, override, isolate and line separator as a visible escape", () => {
+    expect(escapeControlCharsForDisplay("a\u200Eb")).toBe("a\\u200Eb");
+    expect(escapeControlCharsForDisplay("a\u200Fb")).toBe("a\\u200Fb");
+    expect(escapeControlCharsForDisplay("a\u2028b")).toBe("a\\u2028b");
+    expect(escapeControlCharsForDisplay("a\u2029b")).toBe("a\\u2029b");
+  });
+
+  it("pins both ends of the embedding/override range U+202A-U+202E and the isolate range U+2066-U+2069", () => {
+    expect(escapeControlCharsForDisplay("\u202A")).toBe("\\u202A");
+    expect(escapeControlCharsForDisplay("\u202B")).toBe("\\u202B");
+    expect(escapeControlCharsForDisplay("\u202C")).toBe("\\u202C");
+    expect(escapeControlCharsForDisplay("\u202D")).toBe("\\u202D");
+    expect(escapeControlCharsForDisplay("\u202E")).toBe("\\u202E");
+    expect(escapeControlCharsForDisplay("\u2066")).toBe("\\u2066");
+    expect(escapeControlCharsForDisplay("\u2067")).toBe("\\u2067");
+    expect(escapeControlCharsForDisplay("\u2068")).toBe("\\u2068");
+    expect(escapeControlCharsForDisplay("\u2069")).toBe("\\u2069");
+  });
+
+  it("leaves the neighbours of every new range untouched", () => {
+    for (const ch of ["\u200D", "\u2010", "\u2027", "\u202F", "\u2030", "\u2065", "\u206A", "\u2060"]) {
+      expect(escapeControlCharsForDisplay(`a${ch}b`)).toBe(`a${ch}b`);
+    }
+    // U+2029 + 1 is U+202A, which IS escaped; U+2029 itself is the last
+    // line separator and the one below U+2028 is U+2027 (untouched above).
+    expect(escapeControlCharsForDisplay("\u2029\u202A")).toBe("\\u2029\\u202A");
+  });
+
+  it("escapes old and new classes together in one pass, in order", () => {
+    expect(escapeControlCharsForDisplay("\n\u202Ex\u2066\u0085\u2029")).toBe(
+      "\\u000A\\u202Ex\\u2066\\u0085\\u2029",
+    );
+  });
+
+  it("is idempotent: escaping twice equals escaping once", () => {
+    const input = "a\n\u202E\u2066\u200F\u2028\u001bz";
+    const once = escapeControlCharsForDisplay(input);
+    expect(escapeControlCharsForDisplay(once)).toBe(once);
+  });
+
+  it("renders U+061C ARABIC LETTER MARK as a visible escape and leaves its neighbours alone", () => {
+    expect(escapeControlCharsForDisplay("a\u061Cb")).toBe("a\\u061Cb");
+    expect(escapeControlCharsForDisplay("a\u061Bb")).toBe("a\u061Bb");
+    expect(escapeControlCharsForDisplay("a\u061Db")).toBe("a\u061Db");
+  });
 });
+

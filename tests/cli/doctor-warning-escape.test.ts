@@ -48,10 +48,8 @@ afterEach(() => {
 
 describe("harness doctor escapes control characters in the warning lines it renders", () => {
   // The payload's own `⚠` line, out of the rendered report. Only this line
-  // is asserted on: the class is the `⚠` warning lines, and other sections
-  // (the `✓` hook list, hook liveness) are success/error lines, out of
-  // scope by the escape-at-the-warning-print-site decision, so they still
-  // carry the raw name by design.
+  // is asserted on: the payload's own warning line. Every other line of
+  // the report is escaped as well (see the join-level describe below).
   const payloadWarnLine = (rendered: string): string => {
     const lines = rendered.split("\n").filter((line) => line.includes("hooks[0]: hook "));
     expect(lines).toHaveLength(1);
@@ -182,5 +180,214 @@ describe("harness doctor format() escapes every warning line it renders", () => 
     // exactly one escaped line each.
     const identical = lines.filter((l) => l === `  ⚠ ${ESCAPED}`);
     expect(identical).toHaveLength(2);
+  });
+});
+
+// format() escapes every line it returns at the join, so a section that
+// interpolates a report value with no escape of its own is covered too. Each
+// case puts a tagged payload (an LF, a bidi override and a line separator
+// around a unique tag) into ONE report field and asserts: the escaped form
+// appears, no raw control or bidi character survives anywhere, and the
+// payload did not open a second line (every line that carries the text after
+// the LF also carries the tag).
+describe("harness doctor format() escapes every rendered line at the join", () => {
+  const payload = (tag: string): { raw: string; escaped: string } => ({
+    raw: `${tag}\nzzz\u202Etail\u2028end`,
+    escaped: `${tag}\\u000Azzz\\u202Etail\\u2028end`,
+  });
+  const RAW_LF_THEN_TEXT = "\nzzz";
+
+  const assertOnlyEscaped = (rendered: string, tag: string, escaped: string): void => {
+    expect(rendered).toContain(escaped);
+    expect(rendered).not.toContain("\u202e");
+    expect(rendered).not.toContain("\u2028");
+    expect(rendered).not.toContain(RAW_LF_THEN_TEXT);
+    const lines = rendered.split("\n");
+    expect(lines.filter((l) => l.includes("zzz")).length).toBe(
+      lines.filter((l) => l.includes("zzz") && l.includes(tag)).length,
+    );
+    expect(lines.filter((l) => l.includes(tag)).length).toBeGreaterThan(0);
+  };
+
+  const baseReport = (): Promise<DoctorReport> =>
+    doctor({ configPath: manifestPath, npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN });
+
+  const cases: Array<{
+    name: string;
+    build: (base: DoctorReport, p: string) => DoctorReport;
+  }> = [
+    {
+      name: "npm global bin dir, consequence and PATH suggestion",
+      build: (base, p) => ({
+        ...base,
+        npmGlobalBin: {
+          status: "error",
+          binDir: p,
+          pathPatchSuggestion: p,
+          reason: "",
+          consequence: p,
+        },
+      }),
+    },
+    {
+      name: "harness binary message",
+      build: (base, p) => ({ ...base, harnessBinary: { status: "error", resolved: "", message: p } }),
+    },
+    {
+      name: "MCP FAILED message and pathHint",
+      build: (base, p) => ({
+        ...base,
+        tools: {
+          ...base.tools,
+          mcp: [
+            { name: "srv", outcome: { kind: "error", latencyMs: 1, message: p, pathHint: p } },
+          ],
+        },
+      }),
+    },
+    {
+      name: "MCP server name",
+      build: (base, p) => ({
+        ...base,
+        tools: { ...base.tools, mcp: [{ name: p, outcome: { kind: "disabled" } }] },
+      }),
+    },
+    {
+      name: "MCP version message",
+      build: (base, p) => ({
+        ...base,
+        tools: { ...base.tools, mcpVersions: [{ name: "srv", status: "warn", message: p }] },
+      }),
+    },
+    {
+      name: "CLI version message and pathHint",
+      build: (base, p) => ({
+        ...base,
+        tools: {
+          ...base.tools,
+          cli: [{ name: "tool", status: "warn", message: p, pathHint: p }],
+        },
+      }),
+    },
+    {
+      name: "skills enabled and missing",
+      build: (base, p) => ({
+        ...base,
+        tools: { ...base.tools, skillsEnabled: [p], skillsRequiredMissing: [p] },
+      }),
+    },
+    {
+      name: "memory router path and version",
+      build: (base, p) => ({
+        ...base,
+        memory: {
+          ...base.memory,
+          routerExecutable: { path: p, exists: false },
+          routerVersion: { status: "warn", message: p } as NonNullable<DoctorReport["memory"]["routerVersion"]>,
+        },
+      }),
+    },
+    {
+      name: "hook name and status message",
+      build: (base, p) => ({
+        ...base,
+        hooks: [{ name: p, event: "PreToolUse", blocking: "true", status: "warn", message: p }],
+      }),
+    },
+    {
+      name: "hook liveness entry",
+      build: (base, p) => ({
+        ...base,
+        hookLiveness: {
+          runtimes: [
+            {
+              runtime: "claude-code",
+              livePath: p,
+              entries: [
+                { kind: "missing", status: "error", event: "PreToolUse", matcher: null, command: "c", message: p },
+              ],
+            },
+          ],
+        },
+      }),
+    },
+    {
+      name: "Claude MCP entry",
+      build: (base, p) => ({
+        ...base,
+        claudeMcp: {
+          listStatus: "ok",
+          entries: [{ name: p, status: "error", message: p }],
+          deadSettingsBlockNames: [],
+          warnings: [],
+        },
+      }),
+    },
+    {
+      name: "codex target line",
+      build: (base, p) => ({
+        ...base,
+        codexTarget: { target: "codex", checks: [{ name: p, status: "warn", message: p }] },
+      }),
+    },
+    {
+      name: "opencode target line",
+      build: (base, p) => ({
+        ...base,
+        opencodeTarget: { target: "opencode", checks: [{ name: p, status: "warn", message: p }] },
+      }),
+    },
+    {
+      name: "refused --project value and its per-directory note",
+      build: (base, p) => ({
+        ...base,
+        memory: {
+          ...base.memory,
+          projectRejected: p,
+          directories: [{ path: p, scope: "project", exists: false, unresolved: true }],
+        },
+      }),
+    },
+  ];
+
+  for (const c of cases) {
+    it(`${c.name}: one escaped line, no raw control or bidi character`, async () => {
+      const tag = "PAYLOADTAG";
+      const { raw, escaped } = payload(tag);
+      const rendered = format(c.build(await baseReport(), raw));
+      assertOnlyEscaped(rendered, tag, escaped);
+    });
+  }
+
+  it("a payload that is already escaped renders unchanged (escaping twice equals once)", async () => {
+    const base = await baseReport();
+    const once = format({ ...base, guardedHookHost: { status: "warn", message: EVIL } });
+    // Escaped at the print site and again at the join: still a single escape.
+    expect(once.split("\n")).toContain(`  ⚠ branch-protection hook host: ${ESCAPED}`);
+  });
+
+  it("doctor --json keeps the raw bidi override in the report", async () => {
+    const out: string[] = [];
+    fs.writeFileSync(
+      manifestPath,
+      yamlStringify({
+        version: 1,
+        tools: { mcp: [], cli: [], skills: { enabled: [], source_dirs: [] }, builtin: { known: [] } },
+        memory: { directories: [] },
+        hooks: [{ name: "x\u202ey", event: "PreToolUse", command: "true", blocking: false }],
+        policies: [],
+      }),
+    );
+    await run({
+      argv: ["doctor", "--config", manifestPath, "--json", "--shallow"],
+      stdout: (s) => {
+        out.push(s);
+      },
+      stderr: () => {
+        /* swallow */
+      },
+    });
+    const parsed = JSON.parse(out.join("")) as { hooks: Array<{ name: string }> };
+    expect(parsed.hooks.some((h) => h.name.includes("\u202e"))).toBe(true);
   });
 });

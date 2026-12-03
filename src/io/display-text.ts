@@ -17,7 +17,11 @@
 // REPLACED BY A VISIBLE `\uXXXX` escape rather than dropped, so a name
 // carrying a newline can neither forge a second `warning:` line nor send
 // terminal escapes to the operator's terminal, while the operator still
-// sees what the manifest actually says.
+// sees what the manifest actually says. The class also covers the
+// directional-formatting characters and the Unicode line and paragraph
+// separators: a bidi override or isolate can reorder the characters of the
+// rest of the line on screen, and U+2028 / U+2029 start a new line in some
+// viewers, so each is rendered as an escape too.
 //
 // LIVES IN src/io/ because the print sites are in the cli/ layer and the
 // helper must stay importable from below it (io-no-upward-imports,
@@ -27,13 +31,15 @@
 /**
  * Every C0 control character (U+0000 to U+001F, so NUL, TAB, LF, CR and
  * ESC among them), DEL (U+007F), and every C1 control character (U+0080 to
- * U+009F, NEL included) -- the same character class
- * `src/io/project-name.ts` screens for project names, rendered rather
- * than stripped here. A single `g`-flagged regex is safe with
+ * U+009F, NEL included) -- the control class `src/io/project-name.ts`
+ * screens for project names, rendered rather than stripped here -- plus
+ * the Arabic letter mark U+061C, the bidirectional marks U+200E and U+200F, the embedding and override
+ * controls U+202A to U+202E, the isolate controls U+2066 to U+2069, and
+ * the line and paragraph separators U+2028 and U+2029. A single `g`-flagged regex is safe with
  * `String.prototype.replace` (which resets `lastIndex`); it is the
  * `test`/`exec` pairing that needs the stateless twin there.
  */
-const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/g;
+const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * Returns `text` with every control character (the class above) replaced
@@ -49,18 +55,29 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/g;
  * `src/cli/register-setup-group.ts` print `warning: ${escapeControlCharsForDisplay(w)}`
  * while `ApplyResult.warnings` and the `--json` output keep `w` raw).
  *
- * Callers (the warning / hint / drift print lines routed so far; some
- * `harness doctor` status lines and the `harness init` wizard's MCP wiring
- * blocks are not routed yet):
+ * Callers (the warning / hint / drift / status print lines that carry
+ * operator-, manifest- or config-supplied text; the exceptions that stay raw
+ * are listed after the callers):
  * `src/cli/register-setup-group.ts` (add, export, adopt, apply drift and
- * lock drift, restart hints), `src/cli/register-inspect-group.ts`
+ * lock drift, restart hints, the adopt declined and success lines), `src/cli/register-inspect-group.ts`
  * (`harness diff --since-apply` warnings, `diff` override warnings),
  * `src/cli/uninstall/register.ts` (inventory warnings, the Codex block
  * warning), `src/cli/init/interactive.ts` (restart hints, snapshot
- * warnings, MCP and composer warnings, the not-valid-JSON note),
- * `src/cli/doctor/format.ts` (the `⚠` lines it renders; the report object
- * stays raw) and `src/cli/retention.ts` (the default warn sink; an
+ * warnings, MCP and composer warnings, the not-valid-JSON note, the wire-now
+ * failure and retry lines, the MCP registration lines, the environment
+ * probe, the Codex install lines, the bridge message, the validate
+ * diagnostics, the no-runtimes hint),
+ * `src/cli/doctor/format.ts` (every line `format()` returns, escaped once at
+ * the join; the report object stays raw) and `src/cli/retention.ts` (the default warn sink; an
  * injected `warn` callback receives the raw message).
+ *
+ * Printed raw on purpose: the merge summary `apply` returns, which the
+ * wizard relays as a multi-line block; fixed text and enum values such as
+ * package names and probe kinds; and the plain result lines of
+ * `harness add`, `export` and `apply` (written file, backup and lock paths,
+ * diffs, the dry-run file list), whose warning lines are escaped above; and
+ * the wizard's prompt and choice labels (the manifest, Claude settings and
+ * Codex config paths in its confirm prompts and runtime checkbox).
  */
 export function escapeControlCharsForDisplay(text: string): string {
   return text.replace(

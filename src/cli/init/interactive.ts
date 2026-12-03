@@ -218,11 +218,11 @@ function summariseDetection(d: DetectionResult): string {
   const lines: string[] = ["Environment probe:"];
   for (const r of d.runtimes) {
     const status = r.homeExists ? (r.settingsExists ? "configured" : "home only") : "not found";
-    lines.push(`  ${r.name.padEnd(12)} ${status} (${r.home})`);
+    lines.push(`  ${r.name.padEnd(12)} ${status} (${escapeControlCharsForDisplay(r.home)})`);
   }
-  lines.push(`  manifest    ${d.manifest.exists ? "present" : "absent"} (${d.manifest.path})`);
+  lines.push(`  manifest    ${d.manifest.exists ? "present" : "absent"} (${escapeControlCharsForDisplay(d.manifest.path)})`);
   if (d.mcpServers.length > 0) {
-    lines.push(`  MCP wired   ${d.mcpServers.map((s) => s.name).join(", ")}`);
+    lines.push(`  MCP wired   ${d.mcpServers.map((s) => escapeControlCharsForDisplay(s.name)).join(", ")}`);
   } else {
     lines.push(`  MCP wired   (none detected in the Claude Code user-scope registry)`);
   }
@@ -330,9 +330,9 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
         // (the old `!targetWritten` branch did) sent the operator into a
         // loop of redundant `harness apply` retries.
         const syncNote = r.targetWritten ? "" : " (already in sync)";
-        o.stderr(`wired into ${r.targetPath}${syncNote}\n`);
+        o.stderr(`wired into ${escapeControlCharsForDisplay(String(r.targetPath))}${syncNote}\n`);
         o.stderr(
-          `verify: claude -p "say hi" --settings ${r.targetPath} --output-format stream-json --include-hook-events\n`,
+          `verify: claude -p "say hi" --settings ${escapeControlCharsForDisplay(String(r.targetPath))} --output-format stream-json --include-hook-events\n`,
         );
       } else {
         // Outcome was drift-related and overwrite didn't confirm, or
@@ -340,7 +340,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
         // operator isn't left guessing why "wired into" never showed.
         const recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
         o.stderr(
-          `\nWire-now did not write ${o.claudeSettingsPath} (outcome: ${r.outcome}). Retry manually:\n  ${recoveryHint}\n`,
+          `\nWire-now did not write ${escapeControlCharsForDisplay(o.claudeSettingsPath)} (outcome: ${escapeControlCharsForDisplay(r.outcome)}). Retry manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`,
         );
       }
       for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
@@ -365,8 +365,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
       if (err instanceof HermeticSpawnViolationError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       const recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
-      o.stderr(`\nFailed to wire ${o.claudeSettingsPath}: ${message}\n`);
-      o.stderr(`Manifest is on disk. To retry the merge manually:\n  ${recoveryHint}\n`);
+      o.stderr(`\nFailed to wire ${escapeControlCharsForDisplay(o.claudeSettingsPath)}: ${escapeControlCharsForDisplay(message)}\n`);
+      o.stderr(`Manifest is on disk. To retry the merge manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`);
       const outcome: RuntimeApplyOutcome = { runtime: "claude-code", recoveryHint };
       await wireClaudeMcp(o, outcome, priorLastApply);
       return outcome;
@@ -390,7 +390,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
   try {
     const r = await apply(applyOpts);
     const generatedCodexPath = path.join(r.generatedDir, CODEX_CONFIG_BASENAME);
-    o.stderr(`\ncodex config generated at ${generatedCodexPath}\n`);
+    o.stderr(`\ncodex config generated at ${escapeControlCharsForDisplay(generatedCodexPath)}\n`);
     // Name the real file written: for a symlinked config that is the
     // link's resolved target, plus the link itself (task 1637fbc8).
     const install = r.codexConfigInstall;
@@ -398,15 +398,15 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
       (install?.configPath ?? o.codexConfigPath) +
       (install?.linkPath !== undefined ? ` (via symlink ${install.linkPath})` : "");
     if (install?.written) {
-      o.stderr(`codex config installed into ${writtenPath}\n`);
+      o.stderr(`codex config installed into ${escapeControlCharsForDisplay(writtenPath)}\n`);
       if (install.backupPath) {
-        o.stderr(`backup written to ${install.backupPath}\n`);
+        o.stderr(`backup written to ${escapeControlCharsForDisplay(install.backupPath)}\n`);
       }
       for (const retired of install.supersededSnapshots ?? []) {
-        o.stderr(`retired gate snapshot as ${retired}: the install replaced the hooks block it was taken from\n`);
+        o.stderr(`retired gate snapshot as ${escapeControlCharsForDisplay(retired)}: the install replaced the hooks block it was taken from\n`);
       }
     } else {
-      o.stderr(`codex config already up to date at ${writtenPath}\n`);
+      o.stderr(`codex config already up to date at ${escapeControlCharsForDisplay(writtenPath)}\n`);
     }
     for (const w of install?.snapshotWarnings ?? []) o.stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
     for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
@@ -415,8 +415,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const recoveryHint = `harness apply --runtime codex --install${codexConfigFlag(o.codexConfigPath, "--codex-config")}`;
-    o.stderr(`\nFailed to generate codex config: ${message}\n`);
-    o.stderr(`To retry manually:\n  ${recoveryHint}\n`);
+    o.stderr(`\nFailed to generate codex config: ${escapeControlCharsForDisplay(message)}\n`);
+    o.stderr(`To retry manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`);
     return { runtime: "codex", recoveryHint };
   }
 }
@@ -683,7 +683,7 @@ async function wireClaudeMcp(
   if (gcRemoved.length > 0) {
     o.stderr(
       `deregistered ${gcRemoved.length} stale MCP server(s) no longer in the manifest ` +
-        `(user scope, claude CLI): ${gcRemoved.map((r) => r.name).join(", ")}\n`,
+        `(user scope, claude CLI): ${gcRemoved.map((r) => escapeControlCharsForDisplay(r.name)).join(", ")}\n`,
     );
   }
   if (gcSkipped.length > 0) {
@@ -691,9 +691,9 @@ async function wireClaudeMcp(
       [
         "",
         "⚠ Could not deregister one or more stale MCP server(s) via the `claude` CLI:",
-        ...gcSkipped.map((r) => `  ${r.name}: ${r.reason ?? r.remove.message}`),
+        ...gcSkipped.map((r) => `  ${escapeControlCharsForDisplay(r.name)}: ${escapeControlCharsForDisplay(r.reason ?? r.remove.message)}`),
         "  Remove them yourself:",
-        ...manualRemoveLines(gcSkipped.map((r) => r.name)).map((l) => `    ${l}`),
+        ...manualRemoveLines(gcSkipped.map((r) => r.name)).map((l) => `    ${escapeControlCharsForDisplay(l)}`),
         "",
       ].join("\n"),
     );
@@ -736,7 +736,7 @@ async function wireClaudeMcp(
           "",
           ...manualAddJsonLines(
             Object.fromEntries(actionable.map((r) => [r.name, loaded.desired[r.name]!])),
-          ).map((l) => `    ${l}`),
+          ).map((l) => `    ${escapeControlCharsForDisplay(l)}`),
           "",
         ].join("\n"),
       );
@@ -746,7 +746,8 @@ async function wireClaudeMcp(
           "",
           "⚠ Registering one or more MCP servers with the `claude` CLI failed:",
           ...actionable.map(
-            (r) => `  ${r.name}: ${r.add?.message ?? r.remove?.message ?? r.reason ?? r.action}`,
+            (r) =>
+              `  ${escapeControlCharsForDisplay(r.name)}: ${escapeControlCharsForDisplay(r.add?.message ?? r.remove?.message ?? r.reason ?? r.action)}`,
           ),
           "",
         ].join("\n"),
@@ -776,14 +777,14 @@ async function wireClaudeMcp(
   if (freshlyRegistered.length > 0) {
     o.stderr(
       `\nregistered ${freshlyRegistered.length} MCP server(s) with the claude CLI (user scope): ${freshlyRegistered
-        .map((r) => r.name)
+        .map((r) => escapeControlCharsForDisplay(r.name))
         .join(", ")}\n`,
     );
   }
   if (confirmedAlreadyRegistered.length > 0) {
     o.stderr(
       `confirmed ${confirmedAlreadyRegistered.length} MCP server(s) already registered with the claude CLI (user scope): ${confirmedAlreadyRegistered
-        .map((r) => r.name)
+        .map((r) => escapeControlCharsForDisplay(r.name))
         .join(", ")}\n`,
     );
   }
@@ -794,7 +795,7 @@ async function wireClaudeMcp(
     o.stderr(
       `removed ${removedNames.length} dead mcpServers entr${
         removedNames.length === 1 ? "y" : "ies"
-      } from ${o.claudeSettingsPath}: ${removedNames.join(", ")}\n`,
+      } from ${escapeControlCharsForDisplay(o.claudeSettingsPath)}: ${removedNames.map((n) => escapeControlCharsForDisplay(n)).join(", ")}\n`,
     );
   }
 }
@@ -832,7 +833,7 @@ async function ensureAgentTasksAuth(
       [
         "",
         "⚠ agent-tasks token is stored but the backend rejected it or could not be reached.",
-        `  bridge said: ${probe.message}`,
+        `  bridge said: ${escapeControlCharsForDisplay(probe.message)}`,
         "  The MCP will load but tool calls will fail until this resolves. Re-check with",
         "  `agent-tasks-mcp-bridge status` once your endpoint is reachable.",
         "",
@@ -1191,7 +1192,7 @@ async function runPostInitTail(t: PostInitTailOpts): Promise<InteractiveResult> 
   const validateClean = v.errorCount === 0;
   stderr(`\nharness validate: ${v.errorCount} error(s), ${v.warningCount} warning(s)\n`);
   for (const d of v.diagnostics) {
-    stderr(`  [${d.severity}] ${d.path}: ${d.message}\n`);
+    stderr(`  [${d.severity}] ${escapeControlCharsForDisplay(d.path)}: ${escapeControlCharsForDisplay(d.message)}\n`);
   }
 
   if (!validateClean) {
@@ -1279,14 +1280,14 @@ async function runPostInitTail(t: PostInitTailOpts): Promise<InteractiveResult> 
       [
         "",
         "Manifest written; no runtimes selected for wiring. To wire later:",
-        `  claude-code hooks: harness apply --target ${claudeSettingsPath} --merge`,
+        `  claude-code hooks: harness apply --target ${escapeControlCharsForDisplay(claudeSettingsPath)} --merge`,
         ...(mcpLines.length > 0
           ? [
               "  claude-code MCP:   re-run `harness init --interactive` and select claude-code, or run:",
-              ...mcpLines.map((l) => `    ${l}`),
+              ...mcpLines.map((l) => `    ${escapeControlCharsForDisplay(l)}`),
             ]
           : []),
-        `  codex:       harness apply --runtime codex --install${codexConfigFlag(codexConfigPath, "--codex-config")}`,
+        `  codex:       harness apply --runtime codex --install${escapeControlCharsForDisplay(codexConfigFlag(codexConfigPath, "--codex-config"))}`,
         "",
       ].join("\n"),
     );

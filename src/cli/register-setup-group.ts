@@ -373,27 +373,27 @@ export function registerSetupGroup(
         return;
       }
       if (result.outcome === "declined") {
-        stdout(`adoption declined; ${result.manifestPath} unchanged\n`);
+        stdout(`adoption declined; ${escapeControlCharsForDisplay(result.manifestPath)} unchanged\n`);
         return;
       }
       const parts: string[] = [];
       if (result.hookDriftCount > 0) {
         parts.push(
           `${result.hookDriftCount} hook${result.hookDriftCount === 1 ? "" : "s"}` +
-            ` (${result.adoptedNames.join(", ")})`,
+            ` (${result.adoptedNames.map((n) => escapeControlCharsForDisplay(n)).join(", ")})`,
         );
       }
       if (result.mcpDriftCount > 0) {
         const mcpFrag = `${result.mcpDriftCount} MCP server${result.mcpDriftCount === 1 ? "" : "s"}` +
-          ` (${result.adoptedMcpNames.join(", ")})`;
+          ` (${result.adoptedMcpNames.map((n) => escapeControlCharsForDisplay(n)).join(", ")})`;
         parts.push(
           result.replacedMcpNames.length > 0
-            ? `${mcpFrag}; replaced existing manifest entry for: ${result.replacedMcpNames.join(", ")}`
+            ? `${mcpFrag}; replaced existing manifest entry for: ${result.replacedMcpNames.map((n) => escapeControlCharsForDisplay(n)).join(", ")}`
             : mcpFrag,
         );
       }
       stdout(
-        `adopted ${parts.join(" + ")} from ${result.settingsPath} into ${result.manifestPath}\n`,
+        `adopted ${parts.join(" + ")} from ${escapeControlCharsForDisplay(result.settingsPath)} into ${escapeControlCharsForDisplay(result.manifestPath)}\n`,
       );
     });
 
