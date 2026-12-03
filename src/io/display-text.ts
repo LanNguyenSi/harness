@@ -75,7 +75,9 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * wizard relays as a multi-line block; fixed text and enum values such as
  * package names and probe kinds; and the plain result lines of
  * `harness add`, `export` and `apply` (written file, backup and lock paths,
- * diffs, the dry-run file list), whose warning lines are escaped above.
+ * diffs, the dry-run file list), whose warning lines are escaped above; and
+ * the wizard's prompt and choice labels (the manifest, Claude settings and
+ * Codex config paths in its confirm prompts and runtime checkbox).
  */
 export function escapeControlCharsForDisplay(text: string): string {
   return text.replace(
