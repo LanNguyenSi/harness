@@ -1,6 +1,7 @@
-// Round-2 follow-up to tests/cli/exit-error-sites-escape.test.ts: the exit
-// sites that escaped their interpolated value in the previous round but had no
-// test of their own, so deleting one of those escapes went unnoticed. Each
+// Companion to tests/cli/exit-error-sites-escape.test.ts: the exit sites that
+// wrap a library error into a HarnessExitError whose message repeats the value
+// that error already interpolated, and that had no test of their own, so
+// deleting one of those escapes went unnoticed. Each
 // test below drives a real route whose message repeats an operator-, argv- or
 // file-supplied value, asserts the value renders in its visible \uXXXX form,
 // that no raw control byte reaches the output and that no line starts with the

@@ -20,6 +20,9 @@ export function defaultVersionProbe(cmd: readonly string[]): string | null {
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
+import { OverrideMergeError } from "../overrides/merge.js";
+import { ManifestParseError } from "../schema/index.js";
+import { formatManifestValidationIssues } from "./manifest-validation-text.js";
 import { VERSION } from "../version.js";
 import { registerRemove } from "./remove/register.js";
 import { registerUninstall } from "./uninstall/register.js";
@@ -137,13 +140,33 @@ export async function run(opts: RunOptions = {}): Promise<number> {
       // its own site could still split a line here, so every site that repeats
       // a value escapes it (the manifest-validation re-raises rebuild their
       // text from `err.issues` through the escaping formatter in
-      // src/cli/manifest-validation-text.ts) and every such site has its own
-      // test. Already-escaped text passes through unchanged, so a message
+      // src/cli/manifest-validation-text.ts). Every such site has its own test
+      // except the three whose value cannot carry an LF by construction: the
+      // reseed available-entries list (src/cli/pack/reseed.ts:76) and the apply
+      // policy-pack issue lines (src/cli/apply/apply.ts:828), whose pack names
+      // a schema regex pins to [A-Za-z0-9._-] and whose free-text part is
+      // JSON-quoted, and the init template label (src/cli/init/index.ts:98), a
+      // code-side template name. Those escape as defence in depth and stay
+      // untested. Already-escaped text passes through unchanged, so a message
       // whose site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
     }
-    stderr(`${escapeControlCharsPerLineForDisplay(String((err as Error).message ?? err))}\n`);
+    // The unexpected-error branch (exit 70): two file-driven errors reach this
+    // point unescaped. A ManifestParseError the caller did not wrap (adopt's
+    // unwrapped `parseManifest`, src/cli/adopt/index.ts) joins its issues
+    // verbatim, so it is rebuilt from the escaped issues exactly like the
+    // HarnessExitError re-raises above; an OverrideMergeError the loader
+    // rethrows as-is (src/cli/loader.ts) carries the conflicting file-supplied
+    // key in its message, so it is escaped whole (one line). Their exit codes
+    // stay 70: only the text is handled here.
+    if (err instanceof ManifestParseError) {
+      stderr(`${formatManifestValidationIssues(err)}\n`);
+    } else if (err instanceof OverrideMergeError) {
+      stderr(`${escapeControlCharsForDisplay(err.message)}\n`);
+    } else {
+      stderr(`${escapeControlCharsPerLineForDisplay(String((err as Error).message ?? err))}\n`);
+    }
     return 70;
   }
 }

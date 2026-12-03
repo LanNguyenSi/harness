@@ -7,12 +7,14 @@
 // line, with the value rendered as its visible \uXXXX form. The formatter
 // formatValidationErrors escapes each schema issue's path and message, and the
 // three formatNameList helpers escape each file-supplied name. Returned library
-// values stay raw: the escape is display-only. Sites covered by a follow-up
-// round (the gate group's wrapped library errors, uninstall's, the pack
-// remove lists, the git-ref and ref-parse lines, adopt's JSON refusal, the
-// override-layer refusal) live in exit-error-sites-escape-round2.test.ts, and
-// the three manifest-validation re-raises in
-// manifest-validation-escape.test.ts.
+// values stay raw: the escape is display-only. The sites that wrap a library
+// error into a `HarnessExitError` around the value it repeats (the gate group,
+// uninstall, the pack remove lists, the git-ref and ref-parse lines, adopt's
+// JSON refusal, the override-layer refusal) live in
+// exit-error-wrapped-sites-escape.test.ts, the three manifest-validation
+// re-raises in manifest-validation-escape.test.ts, and the two errors that
+// reach run()'s unexpected-error branch unwrapped in
+// unexpected-error-escape.test.ts.
 //
 // Every control character in these inputs is built from a JS escape, never a
 // raw byte (check:no-raw-control-bytes).

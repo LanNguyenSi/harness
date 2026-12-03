@@ -7,9 +7,11 @@
 // key: "<key>"`), so a manifest key carrying an LF would otherwise forge a
 // stderr line at the run() choke point (which keeps LF as a separator).
 //
-// Each test drives a real CLI route with a manifest whose top-level key
-// carries an LF, a BEL and a RLO override (written as YAML double-quoted
-// escapes, so the file itself holds no raw control byte) and asserts one
+// Each test drives a real CLI route with a manifest whose file-supplied key
+// carries an LF, a BEL and a RLO override (a top-level key for the re-raise
+// cases, an MCP `env` key where the schema reports the key in the issue PATH),
+// written as YAML double-quoted escapes, so the file itself holds no raw
+// control byte, and asserts one
 // stderr line per issue, the escaped key inside its own line, and no output
 // line starting with the text the raw LF would have forged.
 //
@@ -123,6 +125,35 @@ describe("loader.ts rebuilds the validation failure from the escaped issues", ()
     expect(lines).toHaveLength(expected + 2);
     expect(lines[0]).toBe("harness manifest failed validation:");
     expect(lines[1]!.startsWith("  hooks.0.command: ")).toBe(true);
+  });
+
+  it("a file-supplied key inside a non-empty path is escaped too (tools.mcp[].env)", async () => {
+    // The path, not just the message, is file-supplied: a zod issue for a bad
+    // `env` VALUE names the env KEY in its path, and an MCP env key is any
+    // non-empty string by schema (src/schema/tools.ts:18), so it can carry the
+    // payload. Dropping the path escape of the formatter puts the key's LF into
+    // the line and forges a second stderr line.
+    const manifest = path.join(tmp, "harness.yaml");
+    const text = `version: 1\ntools:\n  mcp:\n    - name: m\n      command: x\n      env: { ${KEY_YAML}: 5 }\n`;
+    fs.writeFileSync(manifest, text);
+    const expected = issueCount(text);
+    expect(expected).toBeGreaterThan(0);
+    const r = await exec(["describe", "--config", manifest]);
+    expect(r.code).toBe(66);
+    for (const ch of ["\n\u0007", "\n\u001b", "\n\u202e", "\u0007", "\u001b", "\u202e"]) {
+      expect(r.stderr).not.toContain(ch);
+    }
+    const lines = r.stderr.split("\n");
+    // Header + one line per issue + the newline run() appends.
+    expect(lines).toHaveLength(expected + 2);
+    expect(lines[0]).toBe("harness manifest failed validation:");
+    for (const line of lines.slice(1, -1)) {
+      expect(line.startsWith("  ")).toBe(true);
+    }
+    // The escaped key sits inside the dotted path of its own issue line.
+    expect(lines[1]!.startsWith(`  tools.mcp.0.env.${KEY_ESCAPED}: `)).toBe(true);
+    // The forged line would have started with the characters after the LF.
+    expect(r.stderr).not.toMatch(/^fake/m);
   });
 });
 
