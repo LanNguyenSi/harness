@@ -52,6 +52,7 @@ import { ATOMIC_WRITE_TEMP_FLAGS } from "../../io/atomic-write.js";
 import { backupPath } from "../gate/snapshot.js";
 import { pruneDatedBackups } from "../retention.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { existingFileMode } from "./install-codex-config.js";
 
 /**
@@ -70,7 +71,7 @@ export function backupTargetBeforeOverwrite(targetPath: string, now: Date): stri
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw new HarnessExitError(`harness apply: cannot read ${targetPath} to back it up before overwriting it (${(err as Error).message}); the target was not written`, EX_FAIL);
+    throw new HarnessExitError(`harness apply: cannot read ${escapeControlCharsForDisplay(targetPath)} to back it up before overwriting it (${escapeControlCharsForDisplay((err as Error).message)}); the target was not written`, EX_FAIL);
   }
   const dest = backupPath(targetPath, now);
   let created = false;
@@ -94,7 +95,7 @@ export function backupTargetBeforeOverwrite(targetPath: string, now: Date): stri
         // Best effort: the abort error below is what the operator sees.
       }
     }
-    throw new HarnessExitError(`harness apply: cannot write the target backup ${dest} (${(err as Error).message}); ${targetPath} was not written`, EX_FAIL);
+    throw new HarnessExitError(`harness apply: cannot write the target backup ${escapeControlCharsForDisplay(dest)} (${escapeControlCharsForDisplay((err as Error).message)}); ${escapeControlCharsForDisplay(targetPath)} was not written`, EX_FAIL);
   }
   // The copy is on disk: keep the newest few backups of this target and
   // remove the older ones (`../retention.ts`). Best effort, never throws.

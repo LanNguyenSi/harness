@@ -207,7 +207,7 @@ export function registerUninstall(
         }
       } catch (err) {
         if (err instanceof UninstallError) {
-          throw new HarnessExitError(err.message, EX_FAIL);
+          throw new HarnessExitError(escapeControlCharsForDisplay(err.message), EX_FAIL);
         }
         throw err;
       }

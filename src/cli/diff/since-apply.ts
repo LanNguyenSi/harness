@@ -38,6 +38,7 @@ import {
 } from "../../io/last-apply.js";
 import { unifiedDiff } from "../../io/patch.js";
 import { EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 
 export interface SinceApplyOptions {
   configPath?: string;
@@ -301,7 +302,7 @@ export function diffSinceApply(opts: SinceApplyOptions = {}): SinceApplyResult {
   const lastApply = readLastApply(generatedDir);
   if (lastApply === null) {
     throw new HarnessExitError(
-      `no \`.last-apply\` found at ${path.join(generatedDir, LAST_APPLY_BASENAME)}; run \`harness apply\` first`,
+      `no \`.last-apply\` found at ${escapeControlCharsForDisplay(path.join(generatedDir, LAST_APPLY_BASENAME))}; run \`harness apply\` first`,
       EX_NOINPUT,
     );
   }

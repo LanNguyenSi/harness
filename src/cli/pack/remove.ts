@@ -27,6 +27,7 @@ import {
   formatValidationErrors,
   validateBeforeWrite,
 } from "../../io/validate-before-write.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
 import { applyPackRemove, planPackRemove } from "./mutate.js";
 
@@ -81,7 +82,7 @@ function pruneRecord(record: LastApplyRecord, packName: string): LastApplyRecord
 
 function formatNameList(names: string[]): string {
   if (names.length === 0) return "(none declared)";
-  return names.map((n) => `  - ${n}`).join("\n");
+  return names.map((n) => `  - ${escapeControlCharsForDisplay(n)}`).join("\n");
 }
 
 // Belt-and-braces defense against a path-traversal `name` reaching the
@@ -98,7 +99,7 @@ export async function packRemove(
   const target = resolveTargetPath(opts);
   if (!fs.existsSync(target)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${target}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(target)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
@@ -129,7 +130,7 @@ export async function packRemove(
   const trackedFiles = packFileKeys(lastApply, name);
 
   if (trackedFiles.length > 0 && !opts.force) {
-    const list = trackedFiles.map((f) => `  - ${f}`).join("\n");
+    const list = trackedFiles.map((f) => `  - ${escapeControlCharsForDisplay(f)}`).join("\n");
     throw new HarnessExitError(
       `pack "${name}" has applied state present in ${LAST_APPLY_BASENAME}:\n${list}\n` +
         `Pass --force to remove the manifest entry and clean up these generated files. ` +

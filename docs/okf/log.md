@@ -4,6 +4,8 @@
 
 ## 2026-12-03
 
+- 2026-12-03T18:53:50Z, Re-stamped codex-adapter-parity-gaps.md, gate-kill-switch.md and manifest-validation-scope.md after the remaining exit-error sites were escaped (#802): values in messages now pass through the display escape, wording and exit codes are unchanged; every gate-kill-switch and manifest-validation-scope citation reads its anchor at the shifted line, the parity-gaps claims on apply and pack remove hold.
+
 - 2026-12-03T07:34:13Z, Re-stamp after the display escape change (#799); format.ts claims re-verified in its review.
 
 ## 2026-12-01

@@ -16,9 +16,11 @@ import {
   type StrippedIndexMaps,
 } from "../schema/index.js";
 import { readTextFileBoundedOrThrow } from "../io/read-regular-file.js";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import { resolveHomeDir } from "../runtime/home-dir.js";
 import { isValidProjectName } from "../io/project-name.js";
 import { EX_NOINPUT, HarnessExitError } from "./exit-codes.js";
+import { formatManifestValidationIssues } from "./manifest-validation-text.js";
 
 export interface LoaderOptions {
   configPath?: string;
@@ -145,12 +147,12 @@ function readYamlFile(filePath: string, label: string): unknown {
           ? ". No harness.yaml on this machine yet: run `harness init --interactive` (or `harness init --template solo`) to create one"
           : "";
       throw new HarnessExitError(
-        `${label} not found: ${filePath}${hint}`,
+        `${label} not found: ${escapeControlCharsForDisplay(filePath)}${hint}`,
         EX_NOINPUT,
       );
     }
     throw new HarnessExitError(
-      `${label} could not be read: ${(err as Error).message}`,
+      `${label} could not be read: ${escapeControlCharsForDisplay((err as Error).message)}`,
       EX_NOINPUT,
     );
   }
@@ -158,7 +160,7 @@ function readYamlFile(filePath: string, label: string): unknown {
     return parseYaml(raw);
   } catch (err) {
     throw new HarnessExitError(
-      `${label} is not valid YAML (${filePath}): ${(err as Error).message}`,
+      `${label} is not valid YAML (${escapeControlCharsForDisplay(filePath)}): ${escapeControlCharsForDisplay((err as Error).message)}`,
       EX_NOINPUT,
     );
   }
@@ -192,7 +194,7 @@ export function loadMergedRaw(opts: LoaderOptions = {}): LoadedRaw {
     ]));
   } catch (err) {
     if (err instanceof OverrideLayerShapeError) {
-      throw new HarnessExitError(err.message, EX_NOINPUT);
+      throw new HarnessExitError(escapeControlCharsForDisplay(err.message), EX_NOINPUT);
     }
     throw err;
   }
@@ -208,7 +210,10 @@ export function loadManifest(opts: LoaderOptions = {}): LoadedManifest {
     ({ manifest, warnings, indexMaps } = parseManifestWithWarnings(mergedRaw));
   } catch (err) {
     if (err instanceof ManifestParseError) {
-      throw new HarnessExitError(err.message, EX_NOINPUT);
+      // Rebuilt from the escaped issues, not `err.message`: a zod issue names
+      // an unrecognized key verbatim, so a file-supplied key with an LF would
+      // forge a stderr line at the run() choke point.
+      throw new HarnessExitError(formatManifestValidationIssues(err), EX_NOINPUT);
     }
     throw err;
   }

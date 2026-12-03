@@ -4,7 +4,9 @@ import { OverrideMergeError } from "../../overrides/merge.js";
 import { mergeLayersStrippingRemovedPaths } from "../../overrides/merge-layers.js";
 import { ManifestParseError, parseManifest, type Manifest } from "../../schema/index.js";
 import { EX_NOINPUT, EX_USAGE, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { loadManifest, resolvePaths, type LoaderOptions } from "../loader.js";
+import { formatManifestValidationIssues } from "../manifest-validation-text.js";
 import { diffManifests, formatDiff, type Change } from "./engine.js";
 import {
   locateGitContext,
@@ -36,7 +38,7 @@ function parseRefYaml(raw: string, label: string): unknown {
     return parseYaml(raw);
   } catch (err) {
     throw new HarnessExitError(
-      `${label} is not valid YAML: ${(err as Error).message}`,
+      `${escapeControlCharsForDisplay(label)} is not valid YAML: ${escapeControlCharsForDisplay((err as Error).message)}`,
       EX_NOINPUT,
     );
   }
@@ -52,8 +54,10 @@ function parseRefSchema(parsed: unknown): Manifest {
     return parseManifest(parsed);
   } catch (err) {
     if (err instanceof ManifestParseError) {
+      // The issues (not `err.message`, which joins them verbatim) so a
+      // file-supplied key inside an issue message cannot forge a stderr line.
       throw new HarnessExitError(
-        `manifest at git ref failed schema validation:\n${err.message}`,
+        formatManifestValidationIssues(err, "manifest at git ref failed schema validation:"),
         EX_NOINPUT,
       );
     }
@@ -110,7 +114,7 @@ function buildRefManifest(
         // Node error: resolvePaths saw the file, but it can vanish or turn
         // unreadable between that existsSync and this read.
         throw new HarnessExitError(
-          `override layer could not be read: ${layerPath}: ${(err as Error).message}`,
+          `override layer could not be read: ${escapeControlCharsForDisplay(layerPath)}: ${escapeControlCharsForDisplay((err as Error).message)}`,
           EX_NOINPUT,
         );
       }
@@ -137,7 +141,7 @@ function buildRefManifest(
     // working manifest, that failed.
     if (err instanceof OverrideMergeError) {
       throw new HarnessExitError(
-        `override merge at git ref "${since}" failed: ${err.message}`,
+        `override merge at git ref "${escapeControlCharsForDisplay(since)}" failed: ${escapeControlCharsForDisplay(err.message)}`,
         EX_NOINPUT,
       );
     }

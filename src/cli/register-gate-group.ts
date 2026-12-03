@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import { codexGateDisable } from "./gate/codex-disable.js";
 import { codexGateEnable } from "./gate/codex-enable.js";
 import { codexConfigFlag, foreignCodexExit } from "./gate/codex-snapshot.js";
@@ -125,7 +126,7 @@ export function registerGateGroup(
         );
       } catch (err) {
         if (err instanceof GateDisableError) {
-          throw new HarnessExitError(err.message, EX_FAIL);
+          throw new HarnessExitError(escapeControlCharsForDisplay(err.message), EX_FAIL);
         }
         throw err;
       }
@@ -234,8 +235,8 @@ export function registerGateGroup(
         const enableTarget = options.settings ? ` ${settingsFlag(options.settings)}` : "";
         if (runtime === "claude" && liveLeft.length > 0) {
           throw new HarnessExitError(
-            `${liveLeft.length} more gate snapshot(s) are still live next to ${target}: ${liveLeft.join(", ")}. ` +
-              `Their groups are not restored yet; run \`harness gate enable${enableTarget}\` again.` +
+            `${liveLeft.length} more gate snapshot(s) are still live next to ${escapeControlCharsForDisplay(target)}: ${escapeControlCharsForDisplay(liveLeft.join(", "))}. ` +
+              `Their groups are not restored yet; run \`harness gate enable${escapeControlCharsForDisplay(enableTarget)}\` again.` +
               `${foreignNote ? ` ${foreignNote}` : ""}`,
             EX_FAIL,
           );
@@ -244,9 +245,9 @@ export function registerGateGroup(
         const remaining = "remaining" in result ? result.remaining : [];
         // Codex: a snapshot of another config is a live snapshot beside this one (exit 0 means none remains), named
         // with its restoring `--config`. The still-disabled clause names them itself when it can; otherwise this does.
-        const configFlag = codexConfigFlag(runtime === "codex" && options.config ? target : null);
-        const applyFlag = codexConfigFlag(runtime === "codex" && options.config ? target : null, "--codex-config");
-        const foreignExits = skippedForeign.map((f) => `${f.path}: ${foreignCodexExit(f)}`).join("; ");
+        const configFlag = escapeControlCharsForDisplay(codexConfigFlag(runtime === "codex" && options.config ? target : null));
+        const applyFlag = escapeControlCharsForDisplay(codexConfigFlag(runtime === "codex" && options.config ? target : null, "--codex-config"));
+        const foreignExits = escapeControlCharsForDisplay(skippedForeign.map((f) => `${f.path}: ${foreignCodexExit(f)}`).join("; "));
         const foreignNamed = stillDisabled.length > 0 && remaining.length === 0;
         // A snapshot this call retired as superseded: a later install re-rendered its units (its own backup
         // predates that install and holds the outdated hooks line, so it is never offered here).
@@ -267,13 +268,13 @@ export function registerGateGroup(
           throw new HarnessExitError(
             [
               missing.length > 0 &&
-                `${missing.length} hook unit(s) a gate snapshot names are missing from the harness-managed block in ${target}: ` +
-                  `${missing.join(", ")}. The snapshot ${"snapshotPath" in result ? result.snapshotPath : ""} stays live and ` +
+                `${missing.length} hook unit(s) a gate snapshot names are missing from the harness-managed block in ${escapeControlCharsForDisplay(target)}: ` +
+                  `${escapeControlCharsForDisplay(missing.join(", "))}. The snapshot ${escapeControlCharsForDisplay("snapshotPath" in result ? result.snapshotPath : "")} stays live and ` +
                   `nothing was retired for them. Run \`harness apply --runtime codex --install${applyFlag}\` to re-render the ` +
                   "block, restore the config from the backup beside it (<config>.bak.<timestamp>), or move the snapshot " +
                   "aside by hand if they are gone for good.",
               stillDisabled.length > 0 &&
-                `${stillDisabled.length} hook unit(s) in ${target} are still disabled: ${stillDisabled.join(", ")}.` +
+                `${stillDisabled.length} hook unit(s) in ${escapeControlCharsForDisplay(target)} are still disabled: ${escapeControlCharsForDisplay(stillDisabled.join(", "))}.` +
                   (remaining.length > 0
                     ? ""
                     : skippedForeign.length > 0
@@ -294,10 +295,10 @@ export function registerGateGroup(
                           "reached through a link or another name, run enable with that same `--config`."),
               remaining.length > 0 &&
                 `${remaining.length} more live Codex gate snapshot(s) remain (an earlier build wrote one per disable, or a copied directory brought a retired one back): ` +
-                  `${remaining.join(", ")}. Run \`harness gate enable --runtime codex${configFlag}\` again for the next one.`,
+                  `${escapeControlCharsForDisplay(remaining.join(", "))}. Run \`harness gate enable --runtime codex${configFlag}\` again for the next one.`,
               skippedForeign.length > 0 &&
                 !foreignNamed &&
-                `${skippedForeign.length} live Codex gate snapshot(s) beside ${target} were taken for another config and ` +
+                `${skippedForeign.length} live Codex gate snapshot(s) beside ${escapeControlCharsForDisplay(target)} were taken for another config and ` +
                   `their units are not restored yet: ${foreignExits}.`,
             ]
               .filter((m) => m !== false)
@@ -307,7 +308,7 @@ export function registerGateGroup(
         }
       } catch (err) {
         if (err instanceof GateEnableError) {
-          throw new HarnessExitError(err.message, EX_FAIL);
+          throw new HarnessExitError(escapeControlCharsForDisplay(err.message), EX_FAIL);
         }
         throw err;
       }
@@ -340,7 +341,7 @@ function foreignSnapshotsNote(
   target: string,
   foreign: ForeignSnapshot[],
 ): string {
-  return (
+  return escapeControlCharsForDisplay(
     `${foreign.length} gate snapshot(s) beside ${target} were taken for another settings file and their groups ` +
     `are not restored yet: ` +
     foreign

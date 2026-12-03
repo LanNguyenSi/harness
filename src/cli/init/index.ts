@@ -9,6 +9,7 @@ import {
 } from "../../io/validate-before-write.js";
 import { parse as parseYaml } from "yaml";
 import { EX_FAIL, EX_SOFTWARE, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { parseManifest } from "../../schema/index.js";
 import { checkBinResolution, formatBinResolutionIssues } from "../doctor/index.js";
 import type { NpmExec } from "../doctor/npm-bin-path.js";
@@ -95,7 +96,7 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
   const validation = validateBeforeWrite(parseYaml(content));
   if (!validation.ok) {
     throw new HarnessExitError(
-      `${usingContent ? "composed manifest" : `template "${templateLabel}"`} failed validation:\n${formatValidationErrors(validation.errors)}`,
+      `${usingContent ? "composed manifest" : `template "${escapeControlCharsForDisplay(String(templateLabel))}"`} failed validation:\n${formatValidationErrors(validation.errors)}`,
       EX_SOFTWARE,
     );
   }
@@ -108,7 +109,7 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
     exists = fs.existsSync(target);
     if (exists && !opts.force) {
       throw new HarnessExitError(
-        `harness manifest already exists at ${target}; pass --force to overwrite`,
+        `harness manifest already exists at ${escapeControlCharsForDisplay(target)}; pass --force to overwrite`,
         EX_FAIL,
       );
     }

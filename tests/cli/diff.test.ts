@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Option } from "commander";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildProgram } from "../../src/cli/index.js";
+import { buildProgram, run } from "../../src/cli/index.js";
 import { diff } from "../../src/cli/diff/index.js";
 import { diffManifests, formatDiff } from "../../src/cli/diff/engine.js";
 import { HarnessExitError } from "../../src/cli/exit-codes.js";
@@ -436,6 +436,49 @@ tools:
       expect((err as HarnessExitError).message).toContain('override merge at git ref "master"');
       expect((err as HarnessExitError).exitCode).toBe(66);
     }
+  });
+
+  it("escapes a file-supplied key inside a ref-side override merge conflict (:143)", async () => {
+    // The payload is a KEY both the committed base and the committed project
+    // layer repeat with an incompatible list shape (named vs plain), so the
+    // REF-side merge throws an OverrideMergeError whose message carries the raw
+    // key. The layer is also in the working tree, so `--project p` resolves it
+    // and the working-side merge would succeed on its own shape; the ref side
+    // is built first, so the wrapper here is what prints. Driven through run()
+    // because the print is the point: dropping the escape of `err.message`
+    // would let the key's LF forge a second stderr line.
+    const repo = newRepo();
+    const KEY = '"evil\\nfake\\u001b[31m\\u202e"';
+    const KEY_ESCAPED = "evil\\u000Afake\\u001B[31m\\u202E";
+    writeAt(repo, "harness.yaml", `version: 1\n${KEY}: [ { name: a } ]\n`);
+    writeAt(repo, "projects/p/harness.overrides.yaml", `${KEY}: [ bare ]\n`);
+    gitCommit(repo, "base + project layer with a conflicting shape at the payload key");
+    const previous = process.env["HARNESS_HOME"];
+    process.env["HARNESS_HOME"] = repo;
+    let stderr = "";
+    let code: number;
+    try {
+      code = await run({
+        argv: ["diff", "--since", "master", "--project", "p", "--config", path.join(repo, "harness.yaml")],
+        stdout: () => {},
+        stderr: (s: string) => {
+          stderr += s;
+        },
+      });
+    } finally {
+      if (previous === undefined) delete process.env["HARNESS_HOME"];
+      else process.env["HARNESS_HOME"] = previous;
+    }
+    expect(code).toBe(66);
+    expect(stderr).toContain('override merge at git ref "master" failed: ');
+    expect(stderr).toContain(`override merge failed at ${KEY_ESCAPED}: `);
+    for (const ch of ["\n\u0007", "\n\u001b", "\n\u202e", "\u0007", "\u001b", "\u202e"]) {
+      expect(stderr).not.toContain(ch);
+    }
+    // One line: the key's LF became \u000A inside it, and nothing after the LF
+    // got its own line.
+    expect(stderr.split("\n")).toHaveLength(2);
+    expect(stderr).not.toMatch(/^fake/m);
   });
 
   it("names the layer file when a ref-side override layer root is not a mapping", () => {

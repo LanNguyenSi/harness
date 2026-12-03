@@ -19,7 +19,10 @@ export function defaultVersionProbe(cmd: readonly string[]): string | null {
   }
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
-import { escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
+import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
+import { OverrideMergeError } from "../overrides/merge.js";
+import { ManifestParseError } from "../schema/index.js";
+import { formatManifestValidationIssues } from "./manifest-validation-text.js";
 import { VERSION } from "../version.js";
 import { registerRemove } from "./remove/register.js";
 import { registerUninstall } from "./uninstall/register.js";
@@ -46,7 +49,36 @@ export function buildProgram(opts: RunOptions = {}): Command {
     .version(VERSION)
     .configureOutput({
       writeOut: stdout,
-      writeErr: stderr,
+      // Commander writes three kinds of text through writeErr: the help block
+      // it prints when a command is missing or a parse fails (multi-line, the
+      // line breaks are its layout), a parse error's `(Did you mean ...?)`
+      // suggestion line, and the error line itself (via outputError below).
+      // Escape one line at a time so every control character of every line is
+      // rendered while the line breaks of a help block survive. The error line
+      // that quotes an argv token arrives here already escaped (fully) by
+      // outputError, and the escape is idempotent, so it passes through
+      // unchanged.
+      writeErr: (s: string) => stderr(escapeControlCharsPerLineForDisplay(s)),
+      // outputError is used only for Commander's error messages, never for
+      // help. The message quotes the offending argv token verbatim, so it is
+      // escaped fully (not per line): an LF in the token becomes \u000A and
+      // stays inside the error line. Commander may append its own
+      // `\n(Did you mean ...?)` line for an unknown command or option; the
+      // suggested names come from the registered command and option names,
+      // never from argv, so that tail is split off first and kept as its own
+      // line. A token cannot forge the tail: Commander quotes it, so the
+      // quoted line always ends with a closing quote.
+      outputError: (s: string, write: (s: string) => void) => {
+        const trailing = s.endsWith("\n") ? "\n" : "";
+        const body = trailing ? s.slice(0, -1) : s;
+        const tail = /\n(\(Did you mean .*\))$/.exec(body);
+        if (tail) {
+          const head = body.slice(0, tail.index);
+          write(`${escapeControlCharsForDisplay(head)}\n${escapeControlCharsForDisplay(tail[1]!)}${trailing}`);
+          return;
+        }
+        write(`${escapeControlCharsForDisplay(body)}${trailing}`);
+      },
     })
     .exitOverride((err) => {
       // Commander exits with code 0 + writes the help/version text itself for
@@ -101,15 +133,40 @@ export async function run(opts: RunOptions = {}): Promise<number> {
     if (err instanceof HarnessExitError) {
       // The one choke point every exit message passes: each line is escaped
       // (src/io/display-text.ts), so every control, bidi and line-separator
-      // character except LF is neutralised, while the message's own line
-      // breaks survive. An LF inside an interpolated value still breaks the
-      // line here; a value that may carry one is escaped at its own site.
-      // Already-escaped text passes through unchanged, so a message whose
-      // site escaped the value is not escaped twice.
+      // character is neutralised while the message's own line breaks survive
+      // (a multi-line diagnostic stays a block). Keeping LF as a separator is
+      // what lets a multi-line block through, and it makes per-site escaping
+      // the load-bearing guarantee: a value interpolated WITHOUT escaping at
+      // its own site could still split a line here, so every site that repeats
+      // a value escapes it (the manifest-validation re-raises rebuild their
+      // text from `err.issues` through the escaping formatter in
+      // src/cli/manifest-validation-text.ts). Every such site has its own test
+      // except the three whose value cannot carry an LF by construction: the
+      // reseed available-entries list (src/cli/pack/reseed.ts:76) and the apply
+      // policy-pack issue lines (src/cli/apply/apply.ts:828), whose pack names
+      // a schema regex pins to [A-Za-z0-9._-] and whose free-text part is
+      // JSON-quoted, and the init template label (src/cli/init/index.ts:98), a
+      // code-side template name. Those escape as defence in depth and stay
+      // untested. Already-escaped text passes through unchanged, so a message
+      // whose site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
     }
-    stderr(`${escapeControlCharsPerLineForDisplay(String((err as Error).message ?? err))}\n`);
+    // The unexpected-error branch (exit 70): two file-driven errors reach this
+    // point unescaped. A ManifestParseError the caller did not wrap (adopt's
+    // unwrapped `parseManifest`, src/cli/adopt/index.ts) joins its issues
+    // verbatim, so it is rebuilt from the escaped issues exactly like the
+    // HarnessExitError re-raises above; an OverrideMergeError the loader
+    // rethrows as-is (src/cli/loader.ts) carries the conflicting file-supplied
+    // key in its message, so it is escaped whole (one line). Their exit codes
+    // stay 70: only the text is handled here.
+    if (err instanceof ManifestParseError) {
+      stderr(`${formatManifestValidationIssues(err)}\n`);
+    } else if (err instanceof OverrideMergeError) {
+      stderr(`${escapeControlCharsForDisplay(err.message)}\n`);
+    } else {
+      stderr(`${escapeControlCharsPerLineForDisplay(String((err as Error).message ?? err))}\n`);
+    }
     return 70;
   }
 }
