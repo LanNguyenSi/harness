@@ -19,6 +19,7 @@ export function defaultVersionProbe(cmd: readonly string[]): string | null {
   }
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
+import { escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
 import { VERSION } from "../version.js";
 import { registerRemove } from "./remove/register.js";
 import { registerUninstall } from "./uninstall/register.js";
@@ -98,10 +99,16 @@ export async function run(opts: RunOptions = {}): Promise<number> {
     // vitest and changes no production behavior.
     if (err instanceof HermeticSpawnViolationError) throw err;
     if (err instanceof HarnessExitError) {
-      if (err.exitCode !== 0 && err.message) stderr(`${err.message}\n`);
+      // The one choke point every exit message passes: each line is escaped
+      // (src/io/display-text.ts) so a control, bidi or line-separator
+      // character that a message interpolated at its own site cannot forge a
+      // line or reach the terminal, while the message's own line breaks
+      // survive. Already-escaped text passes through unchanged, so a message
+      // whose site escaped the value is not escaped twice.
+      if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
     }
-    stderr(`${(err as Error).message ?? err}\n`);
+    stderr(`${escapeControlCharsPerLineForDisplay(String((err as Error).message ?? err))}\n`);
     return 70;
   }
 }

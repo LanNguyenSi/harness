@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { escapeControlCharsForDisplay } from "../../src/io/display-text.js";
+import {
+  escapeControlCharsForDisplay,
+  escapeControlCharsPerLineForDisplay,
+} from "../../src/io/display-text.js";
 
 // Every control character in these inputs is built from a `\u` escape,
 // never a raw byte (ci.yml's check:no-raw-control-bytes). The expected
@@ -97,6 +100,44 @@ describe("escapeControlCharsForDisplay", () => {
     expect(escapeControlCharsForDisplay("a\u061Cb")).toBe("a\\u061Cb");
     expect(escapeControlCharsForDisplay("a\u061Bb")).toBe("a\u061Bb");
     expect(escapeControlCharsForDisplay("a\u061Db")).toBe("a\u061Db");
+  });
+});
+
+// The print choke point of src/cli/index.ts escapes an exit message one line
+// at a time, so the message keeps the layout it was written with while every
+// line is still rendered rather than echoed.
+describe("escapeControlCharsPerLineForDisplay", () => {
+  it("keeps each LF of a multi-line message a line break", () => {
+    expect(escapeControlCharsPerLineForDisplay("line one\nline two\nline three")).toBe(
+      "line one\nline two\nline three",
+    );
+    expect(escapeControlCharsPerLineForDisplay("")).toBe("");
+    expect(escapeControlCharsPerLineForDisplay("\n")).toBe("\n");
+  });
+
+  it("escapes every line's control characters, including the AC's BEL, ESC, U+202E and U+2028", () => {
+    expect(escapeControlCharsPerLineForDisplay("a\u0007b\nc\u001b[31md\u202Ee\u2028f")).toBe(
+      "a\\u0007b\nc\\u001B[31md\\u202Ee\\u2028f",
+    );
+  });
+
+  it("escapes a CR that ends a line but leaves the LF that follows it a line break", () => {
+    expect(escapeControlCharsPerLineForDisplay("one\r\ntwo")).toBe("one\\u000D\ntwo");
+  });
+
+  it("is idempotent, so an already-escaped or already-clean message is unchanged", () => {
+    const escapedOnce = escapeControlCharsPerLineForDisplay("a\nb\u202Ec\u0007");
+    expect(escapeControlCharsPerLineForDisplay(escapedOnce)).toBe(escapedOnce);
+    // A message whose site escaped the value upstream passes through the
+    // choke point untouched: printable text plus real line breaks.
+    expect(escapeControlCharsPerLineForDisplay("warning: fake\\u0007 x\ny")).toBe(
+      "warning: fake\\u0007 x\ny",
+    );
+  });
+
+  it("equals a single escape pass for a message with no line break", () => {
+    const one = "x\u0000\u2066\u0085y";
+    expect(escapeControlCharsPerLineForDisplay(one)).toBe(escapeControlCharsForDisplay(one));
   });
 });
 

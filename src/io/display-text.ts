@@ -1,5 +1,8 @@
-// Visible escaping of control characters for ONE LINE of CLI display text
-// (warning lines printed by `harness apply` and its siblings).
+// Visible escaping of control characters for CLI display text: one line at a
+// time (warning lines printed by `harness apply` and its siblings, and every
+// interpolated value of a wizard prompt or exit message), with
+// `escapeControlCharsPerLineForDisplay` for a message whose own line breaks
+// are part of its layout.
 //
 // Why this exists and how it differs from `sanitizeProjectForDisplay`
 // (`src/io/project-name.ts`, which this module deliberately does NOT reuse
@@ -56,32 +59,71 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * while `ApplyResult.warnings` and the `--json` output keep `w` raw).
  *
  * Callers (the warning / hint / drift / status print lines that carry
- * operator-, manifest- or config-supplied text; the exceptions that stay raw
- * are listed after the callers):
+ * operator-, manifest- or config-supplied text, the wizard prompt and choice
+ * texts that interpolate a path, the exit messages that repeat a rejected
+ * argv value, the exit print, and the lines that wrap the exit print; the
+ * exceptions that stay raw are listed after the callers):
  * `src/cli/register-setup-group.ts` (add, export, adopt, apply drift and
- * lock drift, restart hints, the adopt declined and success lines), `src/cli/register-inspect-group.ts`
+ * lock drift, restart hints, the adopt declined and success lines, and the
+ * `HarnessExitError` messages that repeat a rejected argv value: the unknown
+ * `--template`, the invalid `--blocking`, integer-flag and `--enabled`
+ * values), `src/cli/register-inspect-group.ts`
  * (`harness diff --since-apply` warnings, `diff` override warnings),
  * `src/cli/uninstall/register.ts` (inventory warnings, the Codex block
  * warning), `src/cli/init/interactive.ts` (restart hints, snapshot
  * warnings, MCP and composer warnings, the not-valid-JSON note, the wire-now
  * failure and retry lines, the MCP registration lines, the environment
  * probe, the Codex install lines, the bridge message, the validate
- * diagnostics, the no-runtimes hint),
+ * diagnostics, the no-runtimes hint, the `Overwrite it?`,
+ * `Write harness.yaml to ...?` and `Write composed harness.yaml to ...?`
+ * confirm messages with the manifest path, the runtime checkbox choice names
+ * with the settings and config paths, and the `detection failed before
+ * wizard could start` message with the caught error text),
  * `src/cli/doctor/format.ts` (every line `format()` returns, escaped once at
  * the join; the report object stays raw) and `src/cli/retention.ts` (the default warn sink; an
  * injected `warn` callback receives the raw message).
+ *
+ * The last print site, `src/cli/index.ts`'s `run()` catch (the two lines
+ * that print a `HarnessExitError` message and an unexpected error's message)
+ * escapes with `escapeControlCharsPerLineForDisplay` below: it is the one
+ * choke point every exit message passes, so an exit message keeps the line
+ * breaks it was written with while nothing raw reaches the terminal.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * wizard relays as a multi-line block; fixed text and enum values such as
  * package names and probe kinds; and the plain result lines of
  * `harness add`, `export` and `apply` (written file, backup and lock paths,
- * diffs, the dry-run file list), whose warning lines are escaped above; and
- * the wizard's prompt and choice labels (the manifest, Claude settings and
- * Codex config paths in its confirm prompts and runtime checkbox).
+ * diffs, the dry-run file list), whose warning lines are escaped above; the
+ * `value` of each wizard checkbox choice (the runtime id the wizard reads
+ * back, never displayed); and every `--json` payload and returned library
+ * value, which JSON escapes on its own.
  */
 export function escapeControlCharsForDisplay(text: string): string {
   return text.replace(
     CONTROL_CHARS_GLOBAL,
     (ch) => `\\u${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`,
   );
+}
+
+/**
+ * Returns `text` escaped with {@link escapeControlCharsForDisplay} ONE LINE
+ * AT A TIME: split on `\n`, each line escaped, the lines joined back with
+ * `\n`. A message that was written with line breaks of its own (a
+ * multi-line validation or wizard diagnostic reaching
+ * `src/cli/index.ts`'s `run()` catch) therefore keeps its layout, while
+ * every other control character of every line is rendered rather than
+ * echoed (the `\n` separators themselves stay separators, and a `\r` before
+ * one is still escaped). Escaping a lone `\n` would fold such a message
+ * onto one line and lose the layout the message was written with; escaping
+ * the whole string in one pass is what this avoids.
+ *
+ * Idempotent for text that is already escaped (or has no control
+ * characters): the escape output is printable ASCII and `\n` is preserved
+ * as the separator, so a second pass returns the same string, which lets a
+ * message that was escaped per value upstream (the wizard prompts, the
+ * rejected-argv exit messages) pass through the print choke point
+ * unchanged.
+ */
+export function escapeControlCharsPerLineForDisplay(text: string): string {
+  return text.split("\n").map(escapeControlCharsForDisplay).join("\n");
 }

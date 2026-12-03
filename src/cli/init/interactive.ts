@@ -953,7 +953,7 @@ export async function runInteractive(
     detection = await detect({ ...(opts.homeDir !== undefined && { homeDir: opts.homeDir }) });
   } catch (err) {
     throw new HarnessExitError(
-      `detection failed before wizard could start: ${(err as Error).message}`,
+      `detection failed before wizard could start: ${escapeControlCharsForDisplay(String((err as Error).message))}`,
       EX_FAIL,
     );
   }
@@ -963,7 +963,7 @@ export async function runInteractive(
   try {
     if (detection.manifest.exists && !opts.forceOverwrite) {
       const overwrite = await prompts.confirm({
-        message: `A manifest already exists at ${detection.manifest.path}. Overwrite it?`,
+        message: `A manifest already exists at ${escapeControlCharsForDisplay(detection.manifest.path)}. Overwrite it?`,
         default: false,
       });
       if (!overwrite) {
@@ -1099,7 +1099,7 @@ export async function runInteractive(
     }
 
     const confirmWrite = await prompts.confirm({
-      message: `Write harness.yaml to ${detection.manifest.path}?`,
+      message: `Write harness.yaml to ${escapeControlCharsForDisplay(detection.manifest.path)}?`,
       default: true,
     });
     if (!confirmWrite) {
@@ -1245,14 +1245,18 @@ async function runPostInitTail(t: PostInitTailOpts): Promise<InteractiveResult> 
     "config.toml",
   );
 
+  // The choice `name` is display text (the operator reads it in the list), so
+  // each interpolated path is escaped; the `value` is what the wizard reads
+  // back and passes on as the runtime id, so it stays raw (a fixed id from
+  // `WireableRuntime`, never operator text).
   const wireChoices: { name: string; value: WireableRuntime; checked: boolean }[] = [
     {
-      name: `claude-code  → merges into ${claudeSettingsPath}`,
+      name: `claude-code  → merges into ${escapeControlCharsForDisplay(claudeSettingsPath)}`,
       value: "claude-code",
       checked: runtimeIsConfigured(claudeRuntime) || claudeRuntime === undefined,
     },
     {
-      name: `codex        → installs harness-managed block into ${codexConfigPath} (with backup)`,
+      name: `codex        → installs harness-managed block into ${escapeControlCharsForDisplay(codexConfigPath)} (with backup)`,
       value: "codex",
       checked: runtimeIsConfigured(codexRuntime),
     },
@@ -1469,7 +1473,7 @@ async function runCustomProfile(rc: RunCustomOpts): Promise<InteractiveResult> {
   }
 
   const confirmWrite = await prompts.confirm({
-    message: `Write composed harness.yaml to ${detection.manifest.path}?`,
+    message: `Write composed harness.yaml to ${escapeControlCharsForDisplay(detection.manifest.path)}?`,
     default: true,
   });
   if (!confirmWrite) {
