@@ -1,12 +1,13 @@
 // `run()` in src/cli/index.ts is the one choke point every exit message
 // passes: the branch that prints a `HarnessExitError` message and the branch
 // that prints an unexpected error's message. Both escape the message ONE LINE
-// AT A TIME (src/io/display-text.ts), so a control, bidi or line-separator
-// character a message carries cannot forge a terminal control sequence, while
-// the line breaks the message was written with survive (a multi-line
-// validation or wizard diagnostic stays a block), and text that is already
-// escaped is printed unchanged (a site that escaped its own value is not
-// escaped twice).
+// AT A TIME (src/io/display-text.ts), so every control, bidi and
+// line-separator character except LF is neutralised, while the line breaks
+// the message was written with survive (a multi-line diagnostic stays a
+// block), and text that is already escaped is printed unchanged (a site that
+// escaped its own value is not escaped twice). An LF inside an interpolated
+// value is indistinguishable from the message's own, so a value that may
+// carry one is escaped at its own site; a test below records that boundary.
 //
 // Routes are real CLI paths whose message is NOT escaped at its own site, so
 // only the choke point can escape it: `validate --config <payload path>`
@@ -23,7 +24,7 @@ import { run } from "../../src/cli/index.js";
 // BEL, ESC, a RLO override and a line separator, no LF.
 const CTRL = "a\u0007b\u001bc\u202Ed\u2028e";
 const CTRL_ESCAPED = "a\\u0007b\\u001Bc\\u202Ed\\u2028e";
-// An LF that is part of the message's layout, plus an ESC sequence.
+// A value carrying an LF, plus an ESC sequence.
 const MULTI = "evil\nwarning: fake\u001b[31m";
 const MULTI_ESCAPED = "evil\nwarning: fake\\u001B[31m";
 // Already-escaped text: the six characters backslash-u-0-0-0-7 as plain text.
@@ -70,16 +71,33 @@ describe("run() escapes the exit message it prints, per line", () => {
     expect(r.stderr.split("\n")[0]!.startsWith("manifest not found: ")).toBe(true);
   });
 
-  it("a multi-line HarnessExitError message keeps its line breaks and escapes each line", async () => {
-    const r = await exec(["validate", "--config", path.join(tmpRoot, MULTI, "harness.yaml")]);
-    expect(r.code).toBe(66);
-    expect(r.stderr).toContain(path.join(tmpRoot, MULTI_ESCAPED, "harness.yaml"));
-    noRaw(r.stderr);
-    // The message's own LF survives as a line break: two content lines plus
-    // run()'s trailing newline. Whole-message escaping would have folded them
-    // into one line with a visible \u000A.
+  it("a HarnessExitError message written with its own line break keeps it", async () => {
+    // `remove` writes "<type> entry ... not found. Available ... entries:" and
+    // the list on separate lines; the LF belongs to the message, not to a value.
+    const manifest = path.join(tmpRoot, "harness.yaml");
+    fs.writeFileSync(manifest, MANIFEST);
+    const r = await exec(["remove", "hook", "nosuch", "--config", manifest]);
+    expect(r.code).toBe(1);
     const lines = r.stderr.split("\n");
+    // Two content lines plus run()'s trailing newline. Whole-message escaping
+    // would have folded them into one line with a visible \u000A.
     expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe('hook entry "nosuch" not found. Available hook entries:');
+    expect(lines[1]).toBe("(none declared)");
+  });
+
+  it("documented boundary: an LF in a value interpolated raw at an unrouted site still breaks the line, other controls print escaped", async () => {
+    // The choke point keeps every LF, so it cannot tell the message's own
+    // line break from one inside a value. A site that may carry a newline
+    // escapes the value itself (as the routed sites do); `remove` does not.
+    const manifest = path.join(tmpRoot, "harness.yaml");
+    fs.writeFileSync(manifest, MANIFEST);
+    const r = await exec(["remove", "hook", MULTI, "--config", manifest]);
+    expect(r.code).toBe(1);
+    noRaw(r.stderr);
+    const lines = r.stderr.split("\n");
+    // Three message lines (the value's LF added one) plus the trailing newline.
+    expect(lines).toHaveLength(4);
     expect(lines[1]!.startsWith("warning: fake\\u001B[31m")).toBe(true);
   });
 

@@ -85,9 +85,11 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  *
  * The last print site, `src/cli/index.ts`'s `run()` catch (the two lines
  * that print a `HarnessExitError` message and an unexpected error's message)
- * escapes with `escapeControlCharsPerLineForDisplay` below: it is the one
- * choke point every exit message passes, so an exit message keeps the line
- * breaks it was written with while nothing raw reaches the terminal.
+ * escapes with `escapeControlCharsPerLineForDisplay` below. It neutralises
+ * every control, bidi and separator character except LF, so an exit message
+ * keeps the line breaks it was written with. An LF inside an interpolated
+ * value therefore still breaks the line there; a value that may carry a
+ * newline is escaped at its own site, as the callers above do.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * wizard relays as a multi-line block; fixed text and enum values such as
@@ -107,7 +109,9 @@ export function escapeControlCharsForDisplay(text: string): string {
 
 /**
  * Returns `text` escaped with {@link escapeControlCharsForDisplay} ONE LINE
- * AT A TIME: split on `\n`, each line escaped, the lines joined back with
+ * AT A TIME (every control character except LF is rendered; an LF stays a
+ * line break whether the message or a value interpolated into it carried
+ * it): split on `\n`, each line escaped, the lines joined back with
  * `\n`. A message that was written with line breaks of its own (a
  * multi-line validation or wizard diagnostic reaching
  * `src/cli/index.ts`'s `run()` catch) therefore keeps its layout, while

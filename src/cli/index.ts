@@ -100,11 +100,12 @@ export async function run(opts: RunOptions = {}): Promise<number> {
     if (err instanceof HermeticSpawnViolationError) throw err;
     if (err instanceof HarnessExitError) {
       // The one choke point every exit message passes: each line is escaped
-      // (src/io/display-text.ts) so a control, bidi or line-separator
-      // character that a message interpolated at its own site cannot forge a
-      // line or reach the terminal, while the message's own line breaks
-      // survive. Already-escaped text passes through unchanged, so a message
-      // whose site escaped the value is not escaped twice.
+      // (src/io/display-text.ts), so every control, bidi and line-separator
+      // character except LF is neutralised, while the message's own line
+      // breaks survive. An LF inside an interpolated value still breaks the
+      // line here; a value that may carry one is escaped at its own site.
+      // Already-escaped text passes through unchanged, so a message whose
+      // site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
     }
