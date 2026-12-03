@@ -107,8 +107,10 @@ export function registerSetupGroup(
           return;
         }
         if (options.template !== undefined && !isTemplate(options.template)) {
+          // The rejected argv value is repeated in the message, so it is
+          // escaped; the expected-value list is a fixed enum.
           throw new HarnessExitError(
-            `unknown template "${options.template}"; expected one of ${KNOWN_TEMPLATES.join(", ")}`,
+            `unknown template "${escapeControlCharsForDisplay(options.template)}"; expected one of ${KNOWN_TEMPLATES.join(", ")}`,
             EX_USAGE,
           );
         }
@@ -135,8 +137,11 @@ export function registerSetupGroup(
   function parseBlocking(s: string): boolean | "soft" | "hard" {
     if (s === "false") return false;
     if (s === "soft" || s === "hard") return s;
+    // The rejected argv value is repeated in the message, so it is escaped
+    // (the expected-value list is fixed text). Same in parseIntFlag and the
+    // `--enabled` check below.
     throw new HarnessExitError(
-      `invalid --blocking value "${s}"; expected one of false, soft, hard`,
+      `invalid --blocking value "${escapeControlCharsForDisplay(s)}"; expected one of false, soft, hard`,
       EX_USAGE,
     );
   }
@@ -144,7 +149,10 @@ export function registerSetupGroup(
   function parseIntFlag(s: string, label: string): number {
     const n = Number.parseInt(s, 10);
     if (!Number.isFinite(n) || String(n) !== s.trim()) {
-      throw new HarnessExitError(`invalid ${label} value "${s}"; expected an integer`, EX_USAGE);
+      throw new HarnessExitError(
+        `invalid ${label} value "${escapeControlCharsForDisplay(s)}"; expected an integer`,
+        EX_USAGE,
+      );
     }
     return n;
   }
@@ -208,7 +216,7 @@ export function registerSetupGroup(
       if (options.enabled !== undefined) {
         if (options.enabled !== "true" && options.enabled !== "false") {
           throw new HarnessExitError(
-            `invalid --enabled value "${options.enabled}"; expected true or false`,
+            `invalid --enabled value "${escapeControlCharsForDisplay(options.enabled)}"; expected true or false`,
             EX_USAGE,
           );
         }
