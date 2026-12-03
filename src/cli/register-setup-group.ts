@@ -373,7 +373,7 @@ export function registerSetupGroup(
         return;
       }
       if (result.outcome === "declined") {
-        stdout(`adoption declined; ${result.manifestPath} unchanged\n`);
+        stdout(`adoption declined; ${escapeControlCharsForDisplay(result.manifestPath)} unchanged\n`);
         return;
       }
       const parts: string[] = [];

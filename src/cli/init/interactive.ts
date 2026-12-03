@@ -340,7 +340,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
         // operator isn't left guessing why "wired into" never showed.
         const recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
         o.stderr(
-          `\nWire-now did not write ${o.claudeSettingsPath} (outcome: ${r.outcome}). Retry manually:\n  ${recoveryHint}\n`,
+          `\nWire-now did not write ${escapeControlCharsForDisplay(o.claudeSettingsPath)} (outcome: ${escapeControlCharsForDisplay(r.outcome)}). Retry manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`,
         );
       }
       for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
@@ -365,8 +365,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
       if (err instanceof HermeticSpawnViolationError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       const recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
-      o.stderr(`\nFailed to wire ${o.claudeSettingsPath}: ${message}\n`);
-      o.stderr(`Manifest is on disk. To retry the merge manually:\n  ${recoveryHint}\n`);
+      o.stderr(`\nFailed to wire ${escapeControlCharsForDisplay(o.claudeSettingsPath)}: ${escapeControlCharsForDisplay(message)}\n`);
+      o.stderr(`Manifest is on disk. To retry the merge manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`);
       const outcome: RuntimeApplyOutcome = { runtime: "claude-code", recoveryHint };
       await wireClaudeMcp(o, outcome, priorLastApply);
       return outcome;
@@ -683,7 +683,7 @@ async function wireClaudeMcp(
   if (gcRemoved.length > 0) {
     o.stderr(
       `deregistered ${gcRemoved.length} stale MCP server(s) no longer in the manifest ` +
-        `(user scope, claude CLI): ${gcRemoved.map((r) => r.name).join(", ")}\n`,
+        `(user scope, claude CLI): ${gcRemoved.map((r) => escapeControlCharsForDisplay(r.name)).join(", ")}\n`,
     );
   }
   if (gcSkipped.length > 0) {
@@ -691,9 +691,9 @@ async function wireClaudeMcp(
       [
         "",
         "⚠ Could not deregister one or more stale MCP server(s) via the `claude` CLI:",
-        ...gcSkipped.map((r) => `  ${r.name}: ${r.reason ?? r.remove.message}`),
+        ...gcSkipped.map((r) => `  ${escapeControlCharsForDisplay(r.name)}: ${escapeControlCharsForDisplay(r.reason ?? r.remove.message)}`),
         "  Remove them yourself:",
-        ...manualRemoveLines(gcSkipped.map((r) => r.name)).map((l) => `    ${l}`),
+        ...manualRemoveLines(gcSkipped.map((r) => r.name)).map((l) => `    ${escapeControlCharsForDisplay(l)}`),
         "",
       ].join("\n"),
     );
@@ -736,7 +736,7 @@ async function wireClaudeMcp(
           "",
           ...manualAddJsonLines(
             Object.fromEntries(actionable.map((r) => [r.name, loaded.desired[r.name]!])),
-          ).map((l) => `    ${l}`),
+          ).map((l) => `    ${escapeControlCharsForDisplay(l)}`),
           "",
         ].join("\n"),
       );
@@ -746,7 +746,8 @@ async function wireClaudeMcp(
           "",
           "⚠ Registering one or more MCP servers with the `claude` CLI failed:",
           ...actionable.map(
-            (r) => `  ${r.name}: ${r.add?.message ?? r.remove?.message ?? r.reason ?? r.action}`,
+            (r) =>
+              `  ${escapeControlCharsForDisplay(r.name)}: ${escapeControlCharsForDisplay(r.add?.message ?? r.remove?.message ?? r.reason ?? r.action)}`,
           ),
           "",
         ].join("\n"),
@@ -776,14 +777,14 @@ async function wireClaudeMcp(
   if (freshlyRegistered.length > 0) {
     o.stderr(
       `\nregistered ${freshlyRegistered.length} MCP server(s) with the claude CLI (user scope): ${freshlyRegistered
-        .map((r) => r.name)
+        .map((r) => escapeControlCharsForDisplay(r.name))
         .join(", ")}\n`,
     );
   }
   if (confirmedAlreadyRegistered.length > 0) {
     o.stderr(
       `confirmed ${confirmedAlreadyRegistered.length} MCP server(s) already registered with the claude CLI (user scope): ${confirmedAlreadyRegistered
-        .map((r) => r.name)
+        .map((r) => escapeControlCharsForDisplay(r.name))
         .join(", ")}\n`,
     );
   }
@@ -794,7 +795,7 @@ async function wireClaudeMcp(
     o.stderr(
       `removed ${removedNames.length} dead mcpServers entr${
         removedNames.length === 1 ? "y" : "ies"
-      } from ${o.claudeSettingsPath}: ${removedNames.join(", ")}\n`,
+      } from ${escapeControlCharsForDisplay(o.claudeSettingsPath)}: ${removedNames.map((n) => escapeControlCharsForDisplay(n)).join(", ")}\n`,
     );
   }
 }

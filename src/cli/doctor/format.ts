@@ -413,5 +413,11 @@ export function format(report: DoctorReport): string {
   lines.push(...formatOpencodeTargetSection(report));
   lines.push(...formatSummary(report));
   lines.push("");
-  return lines.join("\n");
+  // One escape at the join covers every section, including the lines that
+  // interpolate report values with no escape of their own (npm bin path,
+  // MCP and CLI versions, hook status, liveness, target lines). The
+  // per-site escapes above stay: escaping twice equals escaping once, since
+  // the escape output holds no character the class matches. The newline
+  // between lines is the join's own and is never escaped.
+  return lines.map((l) => escapeControlCharsForDisplay(l)).join("\n");
 }
