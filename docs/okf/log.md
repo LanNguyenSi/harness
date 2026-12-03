@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-03
+
+- 2026-12-03T07:34:13Z, Re-stamp after the display escape change (#799); format.ts claims re-verified in its review.
+
 ## 2026-12-01
 
 - 2026-12-01T15:23:10Z, Re-stamped codex-adapter-parity-gaps.md and manifest-validation-scope.md after the warning-line escape: doctor format and add warning changes re-verified, the pack-expansion runtime claim and the add validation-scope citations hold.
