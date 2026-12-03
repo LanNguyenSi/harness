@@ -10,6 +10,7 @@ import {
   validateBeforeWrite,
 } from "../../io/validate-before-write.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { applyRemove, planRemove, type RemoveType } from "./mutate.js";
 
 export interface RemoveOptions {
@@ -39,7 +40,7 @@ function resolveTargetPath(opts: RemoveOptions): string {
 
 function formatNameList(names: string[]): string {
   if (names.length === 0) return "(none declared)";
-  return names.map((n) => `  - ${n}`).join("\n");
+  return names.map((n) => `  - ${escapeControlCharsForDisplay(n)}`).join("\n");
 }
 
 export async function remove(
@@ -50,7 +51,7 @@ export async function remove(
   const target = resolveTargetPath(opts);
   if (!fs.existsSync(target)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${target}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(target)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
@@ -60,7 +61,7 @@ export async function remove(
 
   if (!plan.found) {
     throw new HarnessExitError(
-      `${type} entry "${name}" not found. Available ${type} entries:\n${formatNameList(plan.availableNames)}`,
+      `${escapeControlCharsForDisplay(type)} entry "${escapeControlCharsForDisplay(name)}" not found. Available ${escapeControlCharsForDisplay(type)} entries:\n${formatNameList(plan.availableNames)}`,
       EX_FAIL,
     );
   }

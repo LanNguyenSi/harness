@@ -15,6 +15,7 @@ import {
   formatValidationErrors,
   validateBeforeWrite,
 } from "../../io/validate-before-write.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { isBuiltinPackName } from "../../policy-packs/index.js";
 import { parsePackSource } from "../../policy-packs/source.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
@@ -51,7 +52,7 @@ export async function packAdd(
   const target = resolveTargetPath(opts);
   if (!fs.existsSync(target)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${target}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(target)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }

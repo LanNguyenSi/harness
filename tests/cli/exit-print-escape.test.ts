@@ -5,11 +5,12 @@
 // line-separator character except LF is neutralised, while the line breaks
 // the message was written with survive (a multi-line diagnostic stays a
 // block), and text that is already escaped is printed unchanged (a site that
-// escaped its own value is not escaped twice). An LF inside an interpolated
-// value is indistinguishable from the message's own, so a value that may
-// carry one is escaped at its own site; a test below records that boundary.
+// escaped its own value is not escaped twice). Every value interpolated into
+// a message escapes its own LF at its own site, so an LF reaching this pass is
+// always one the message was written with; a test below records that such a
+// message keeps its layout and that a value with an LF stays on one line.
 //
-// Routes are real CLI paths whose message is NOT escaped at its own site, so
+// Routes are real CLI paths whose message is not escaped at its own site, so
 // only the choke point can escape it: `validate --config <payload path>`
 // (loader.ts names the missing file), and `apply --target <name>/<file>` where
 // `<name>` is an existing file (an fs error that is not a HarnessExitError,
@@ -86,19 +87,21 @@ describe("run() escapes the exit message it prints, per line", () => {
     expect(lines[1]).toBe("(none declared)");
   });
 
-  it("documented boundary: an LF in a value interpolated raw at an unrouted site still breaks the line, other controls print escaped", async () => {
-    // The choke point keeps every LF, so it cannot tell the message's own
-    // line break from one inside a value. A site that may carry a newline
-    // escapes the value itself (as the routed sites do); `remove` does not.
+  it("an LF in an interpolated value now escapes at its own site, so it cannot break the line", async () => {
+    // `remove` escapes the argv name and the available-name list at its own
+    // site, so the value's LF renders as the six characters \u000A inside one
+    // line. Only the message's OWN line break (before the entry list) survives.
     const manifest = path.join(tmpRoot, "harness.yaml");
     fs.writeFileSync(manifest, MANIFEST);
     const r = await exec(["remove", "hook", MULTI, "--config", manifest]);
     expect(r.code).toBe(1);
     noRaw(r.stderr);
     const lines = r.stderr.split("\n");
-    // Three message lines (the value's LF added one) plus the trailing newline.
-    expect(lines).toHaveLength(4);
-    expect(lines[1]!.startsWith("warning: fake\\u001B[31m")).toBe(true);
+    // Two content lines (header + "(none declared)") plus the trailing newline:
+    // the value's LF did NOT add a third line.
+    expect(lines).toHaveLength(3);
+    expect(lines[0]!.startsWith('hook entry "evil\\u000Awarning: fake\\u001B[31m" not found.')).toBe(true);
+    expect(lines[1]).toBe("(none declared)");
   });
 
   it("an already-escaped exit message is printed unchanged", async () => {

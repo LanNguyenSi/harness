@@ -30,6 +30,7 @@ import {
   formatValidationErrors,
   validateBeforeWrite,
 } from "../../io/validate-before-write.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { ManifestParseError, parseManifest } from "../../schema/index.js";
 import { REMOVED_PACK_NAMES } from "../../schema/removed-keys.js";
 import { resolveBuiltinDefaultConfig } from "../../policy-packs/registry.js";
@@ -71,7 +72,7 @@ function resolveTargetPath(opts: PackReseedOptions): string {
 
 function formatNameList(names: string[]): string {
   if (names.length === 0) return "(none declared)";
-  return names.map((n) => `  - ${n}`).join("\n");
+  return names.map((n) => `  - ${escapeControlCharsForDisplay(n)}`).join("\n");
 }
 
 export async function packReseed(
@@ -81,7 +82,7 @@ export async function packReseed(
   const target = resolveTargetPath(opts);
   if (!fs.existsSync(target)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${target}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(target)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
@@ -93,7 +94,7 @@ export async function packReseed(
   } catch (err) {
     const detail = err instanceof ManifestParseError ? err.message : String(err);
     throw new HarnessExitError(
-      `manifest at ${target} fails schema validation; fix it with \`harness validate\` before reseeding:\n${detail}`,
+      `manifest at ${escapeControlCharsForDisplay(target)} fails schema validation; fix it with \`harness validate\` before reseeding:\n${detail}`,
       EX_FAIL,
     );
   }

@@ -67,6 +67,7 @@ import {
 import { parseManifest, type Manifest } from "../../schema/index.js";
 import { formatPostureWarning, originalIndex } from "../../schema/removed-keys.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { loadManifest } from "../loader.js";
 import { GENERATED_DIRNAME, resolveGeneratedDir } from "../../io/generated-dir.js";
 import { resolveHomeDir } from "../../runtime/home-dir.js";
@@ -799,7 +800,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   const manifestPath = resolveManifestPath(opts);
   if (!fs.existsSync(manifestPath)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${manifestPath}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(manifestPath)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
@@ -822,7 +823,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   const packSourceIssues = checkPolicyPackSources(manifest);
   if (packSourceIssues.length > 0) {
     const lines = packSourceIssues.map(
-      (i) => `policy_packs[${originalIndex(indexMaps?.policy_packs, i.packIndex)}] (${i.packName}).${i.field}: ${i.message}`,
+      (i) => escapeControlCharsForDisplay(`policy_packs[${originalIndex(indexMaps?.policy_packs, i.packIndex)}] (${i.packName}).${i.field}: ${i.message}`),
     );
     throw new HarnessExitError(
       `harness apply: ${lines.length} policy pack issue${
@@ -963,7 +964,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
     }
     if (targetStat !== null && !targetStat.isFile()) {
       throw new HarnessExitError(
-        `target ${targetPath} exists but is not a regular file (e.g. directory or device)`,
+        `target ${escapeControlCharsForDisplay(targetPath)} exists but is not a regular file (e.g. directory or device)`,
         EX_NOINPUT,
       );
     }
@@ -973,7 +974,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       if (opts.merge) {
         if (parseError !== null) {
           throw new HarnessExitError(
-            `cannot --merge into ${targetPath}: ${parseError}`,
+            `cannot --merge into ${escapeControlCharsForDisplay(targetPath)}: ${escapeControlCharsForDisplay(parseError)}`,
             EX_NOINPUT,
           );
         }

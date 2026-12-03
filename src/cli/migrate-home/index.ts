@@ -101,6 +101,7 @@ import {
 } from "../../runtime/home-dir.js";
 import { isValidProjectName, sanitizeProjectForDisplay } from "../../io/project-name.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 
 export const MIGRATION_MARKER_BASENAME = "MOVED_TO_~_DOT_HARNESS.txt";
 
@@ -610,7 +611,7 @@ export function migrateHome(opts: MigrateHomeOptions = {}): MigrateHomeResult {
   } catch (err) {
     reportManual();
     throw new HarnessExitError(
-      `failed to create ${newPath}: ${(err as Error).message}`,
+      `failed to create ${escapeControlCharsForDisplay(newPath)}: ${escapeControlCharsForDisplay((err as Error).message)}`,
       EX_FAIL,
     );
   }

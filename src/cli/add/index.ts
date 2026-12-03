@@ -14,6 +14,7 @@ import { remapDiagnosticPath } from "../../schema/removed-keys.js";
 import { runAssetChecks } from "../validate/checks.js";
 import { fmtDiagnostic } from "../validate/types.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { applyAdd, type AddEntry } from "./mutate.js";
 
 export interface AddOptions {
@@ -50,7 +51,7 @@ export async function add(action: AddEntry, opts: AddOptions = {}): Promise<AddR
   const target = resolveTargetPath(opts);
   if (!fs.existsSync(target)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${target}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(target)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
@@ -119,7 +120,7 @@ export async function add(action: AddEntry, opts: AddOptions = {}): Promise<AddR
   );
 
   if (newErrors.length > 0) {
-    const lines = newErrors.map(fmtDiagnostic).join("\n");
+    const lines = newErrors.map((d) => escapeControlCharsForDisplay(fmtDiagnostic(d))).join("\n");
     throw new HarnessExitError(
       `proposed manifest fails asset validation:\n${lines}`,
       EX_FAIL,

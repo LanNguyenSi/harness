@@ -85,11 +85,14 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  *
  * The last print site, `src/cli/index.ts`'s `run()` catch (the two lines
  * that print a `HarnessExitError` message and an unexpected error's message)
- * escapes with `escapeControlCharsPerLineForDisplay` below. It neutralises
- * every control, bidi and separator character except LF, so an exit message
- * keeps the line breaks it was written with. An LF inside an interpolated
- * value therefore still breaks the line there; a value that may carry a
- * newline is escaped at its own site, as the callers above do.
+ * escapes with `escapeControlCharsPerLineForDisplay` below, while `buildProgram`
+ * wraps Commander's `writeErr` with `escapeControlCharsForDisplay` (a parse
+ * error is one logical line quoting an argv token, so its LF is escaped too,
+ * keeping the token inside the line). That pass neutralises every control,
+ * bidi and separator character while keeping each message's own line breaks,
+ * and every value interpolated into a message escapes itself at its own site
+ * (LF becomes `\u000A` there), so no value can break a line: the only LF the
+ * choke point preserves is one the message was written with.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * wizard relays as a multi-line block; fixed text and enum values such as
@@ -110,8 +113,7 @@ export function escapeControlCharsForDisplay(text: string): string {
 /**
  * Returns `text` escaped with {@link escapeControlCharsForDisplay} ONE LINE
  * AT A TIME (every control character except LF is rendered; an LF stays a
- * line break whether the message or a value interpolated into it carried
- * it): split on `\n`, each line escaped, the lines joined back with
+ * line break): split on `\n`, each line escaped, the lines joined back with
  * `\n`. A message that was written with line breaks of its own (a
  * multi-line validation or wizard diagnostic reaching
  * `src/cli/index.ts`'s `run()` catch) therefore keeps its layout, while

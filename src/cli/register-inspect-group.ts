@@ -7,9 +7,9 @@ import { doctor, isDoctorTarget, KNOWN_DOCTOR_TARGETS } from "./doctor/index.js"
 import { format as formatDoctor } from "./doctor/format.js";
 import type { DoctorTarget } from "./doctor/types.js";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import { isListCategory, list, type ListCategory } from "./list.js";
 import { formatReport, validate } from "./validate/index.js";
-import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import {
   REMOVED_DESCRIBE_PILLARS,
   REMOVED_LIST_CATEGORIES,
@@ -40,7 +40,7 @@ export function registerInspectGroup(
           throw new HarnessExitError(
             removed !== undefined
               ? `${removedInspectNameMessage("pillar", removed)}; expected one of grounding, tools, memory, hooks`
-              : `unknown pillar "${options.pillar}"; expected one of grounding, tools, memory, hooks`,
+              : `unknown pillar "${escapeControlCharsForDisplay(options.pillar)}"; expected one of grounding, tools, memory, hooks`,
             EX_USAGE,
           );
         }
@@ -181,7 +181,7 @@ export function registerInspectGroup(
           throw new HarnessExitError(
             removed !== undefined
               ? `${removedInspectNameMessage("list category", removed)}; expected one of mcp, cli, skills, memories, hooks`
-              : `unknown list category "${category}"; expected one of mcp, cli, skills, memories, hooks`,
+              : `unknown list category "${escapeControlCharsForDisplay(category)}"; expected one of mcp, cli, skills, memories, hooks`,
             EX_USAGE,
           );
         }

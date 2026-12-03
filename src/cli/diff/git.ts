@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { EX_UNAVAILABLE, EX_USAGE, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 
 export interface GitContext {
   root: string;
@@ -39,7 +40,7 @@ export function locateGitContext(manifestPath: string): GitContext {
     root = runGit(["rev-parse", "--show-toplevel"], dir).trim();
   } catch (err) {
     throw new HarnessExitError(
-      `git is not available or ${dir} is not inside a git work tree: ${(err as Error).message.trim()}`,
+      `git is not available or ${escapeControlCharsForDisplay(dir)} is not inside a git work tree: ${escapeControlCharsForDisplay((err as Error).message.trim())}`,
       EX_UNAVAILABLE,
     );
   }
@@ -53,7 +54,7 @@ export function readManifestAtRef(ctx: GitContext, ref: string): string {
   } catch (err) {
     const message = (err as Error & { stderr?: string }).stderr?.trim() || (err as Error).message;
     throw new HarnessExitError(
-      `cannot read ${ctx.manifestRelPath} at git ref "${ref}": ${message}`,
+      `cannot read ${escapeControlCharsForDisplay(ctx.manifestRelPath)} at git ref "${escapeControlCharsForDisplay(ref)}": ${escapeControlCharsForDisplay(message)}`,
       EX_USAGE,
     );
   }

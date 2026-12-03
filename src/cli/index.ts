@@ -19,7 +19,7 @@ export function defaultVersionProbe(cmd: readonly string[]): string | null {
   }
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
-import { escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
+import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../io/display-text.js";
 import { VERSION } from "../version.js";
 import { registerRemove } from "./remove/register.js";
 import { registerUninstall } from "./uninstall/register.js";
@@ -46,7 +46,19 @@ export function buildProgram(opts: RunOptions = {}): Command {
     .version(VERSION)
     .configureOutput({
       writeOut: stdout,
-      writeErr: stderr,
+      // Commander's own parse errors (unknown option, unknown command, missing
+      // argument) write a single `error: <text>` line that quotes the offending
+      // argv token verbatim, so that token can carry a control character --
+      // including an LF that would split the line. Escape the whole line here
+      // (not per line: a parse error is one logical line, and its quoted value
+      // must stay inside it), then keep the single trailing newline Commander
+      // wrote so the message still ends as one line. Help and version text go
+      // through writeOut, which stays untouched.
+      writeErr: (s: string) => {
+        const trailing = s.endsWith("\n") ? "\n" : "";
+        const body = trailing ? s.slice(0, -1) : s;
+        stderr(`${escapeControlCharsForDisplay(body)}${trailing}`);
+      },
     })
     .exitOverride((err) => {
       // Commander exits with code 0 + writes the help/version text itself for
@@ -101,11 +113,12 @@ export async function run(opts: RunOptions = {}): Promise<number> {
     if (err instanceof HarnessExitError) {
       // The one choke point every exit message passes: each line is escaped
       // (src/io/display-text.ts), so every control, bidi and line-separator
-      // character except LF is neutralised, while the message's own line
-      // breaks survive. An LF inside an interpolated value still breaks the
-      // line here; a value that may carry one is escaped at its own site.
-      // Already-escaped text passes through unchanged, so a message whose
-      // site escaped the value is not escaped twice.
+      // character is neutralised while the message's own line breaks survive
+      // (a multi-line diagnostic stays a block). A value interpolated into a
+      // message escapes itself at its own site (LF becomes \u000A there), so
+      // no value can break a line here even though this pass keeps LF as a
+      // separator. Already-escaped text passes through unchanged, so a message
+      // whose site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
     }

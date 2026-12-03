@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { isRemoveType, KNOWN_REMOVE_TYPES, remove } from "./index.js";
 import { EX_USAGE, HarnessExitError } from "../exit-codes.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 
 export function registerRemove(
   program: Command,
@@ -22,7 +23,7 @@ export function registerRemove(
       ) => {
         if (!isRemoveType(type)) {
           throw new HarnessExitError(
-            `unknown remove type "${type}"; expected one of ${KNOWN_REMOVE_TYPES.join(", ")}`,
+            `unknown remove type "${escapeControlCharsForDisplay(type)}"; expected one of ${KNOWN_REMOVE_TYPES.join(", ")}`,
             EX_USAGE,
           );
         }

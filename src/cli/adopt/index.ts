@@ -10,6 +10,7 @@ import {
   formatValidationErrors,
   validateBeforeWrite,
 } from "../../io/validate-before-write.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { parseManifest, type McpServer } from "../../schema/index.js";
 import { applyAdd, type McpEntry as McpAddEntry } from "../add/mutate.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
@@ -123,13 +124,13 @@ export async function adopt(
   const manifestPath = resolveManifestPath(opts);
   if (!fs.existsSync(manifestPath)) {
     throw new HarnessExitError(
-      `harness manifest not found at ${manifestPath}; run \`harness init\` first`,
+      `harness manifest not found at ${escapeControlCharsForDisplay(manifestPath)}; run \`harness init\` first`,
       EX_NOINPUT,
     );
   }
   if (!fs.existsSync(settingsPath)) {
     throw new HarnessExitError(
-      `cannot adopt: file does not exist: ${settingsPath}`,
+      `cannot adopt: file does not exist: ${escapeControlCharsForDisplay(settingsPath)}`,
       EX_NOINPUT,
     );
   }
@@ -143,7 +144,7 @@ export async function adopt(
     settingsRaw = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   } catch (e) {
     throw new HarnessExitError(
-      `cannot adopt: ${settingsPath} is not valid JSON: ${(e as Error).message}`,
+      `cannot adopt: ${escapeControlCharsForDisplay(settingsPath)} is not valid JSON: ${escapeControlCharsForDisplay((e as Error).message)}`,
       EX_FAIL,
     );
   }
