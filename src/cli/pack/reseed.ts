@@ -36,6 +36,7 @@ import { REMOVED_PACK_NAMES } from "../../schema/removed-keys.js";
 import { resolveBuiltinDefaultConfig } from "../../policy-packs/registry.js";
 import { safeParseUx, uxEqual } from "../../policy-packs/ux-compare.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
+import { formatManifestValidationIssues } from "../manifest-validation-text.js";
 import { applyPackReseedUx, type PackReseedFields } from "./mutate.js";
 
 export interface PackReseedOptions {
@@ -92,11 +93,12 @@ export async function packReseed(
   try {
     manifest = parseManifest(parseYaml(original));
   } catch (err) {
-    const detail = err instanceof ManifestParseError ? err.message : String(err);
-    throw new HarnessExitError(
-      `manifest at ${escapeControlCharsForDisplay(target)} fails schema validation; fix it with \`harness validate\` before reseeding:\n${detail}`,
-      EX_FAIL,
-    );
+    // A ManifestParseError is rebuilt from its escaped issues (the raw message
+    // joins them verbatim, and an issue can name a file-supplied key whose LF
+    // would forge a stderr line); any other error keeps its own text.
+    const header = `manifest at ${escapeControlCharsForDisplay(target)} fails schema validation; fix it with \`harness validate\` before reseeding:`;
+    const detail = err instanceof ManifestParseError ? formatManifestValidationIssues(err, header) : `${header}\n${String(err)}`;
+    throw new HarnessExitError(detail, EX_FAIL);
   }
 
   const pack = manifest.policy_packs.find((p) => p.name === name);

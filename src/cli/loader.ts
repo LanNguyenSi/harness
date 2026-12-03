@@ -20,6 +20,7 @@ import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import { resolveHomeDir } from "../runtime/home-dir.js";
 import { isValidProjectName } from "../io/project-name.js";
 import { EX_NOINPUT, HarnessExitError } from "./exit-codes.js";
+import { formatManifestValidationIssues } from "./manifest-validation-text.js";
 
 export interface LoaderOptions {
   configPath?: string;
@@ -209,7 +210,10 @@ export function loadManifest(opts: LoaderOptions = {}): LoadedManifest {
     ({ manifest, warnings, indexMaps } = parseManifestWithWarnings(mergedRaw));
   } catch (err) {
     if (err instanceof ManifestParseError) {
-      throw new HarnessExitError(err.message, EX_NOINPUT);
+      // Rebuilt from the escaped issues, not `err.message`: a zod issue names
+      // an unrecognized key verbatim, so a file-supplied key with an LF would
+      // forge a stderr line at the run() choke point.
+      throw new HarnessExitError(formatManifestValidationIssues(err), EX_NOINPUT);
     }
     throw err;
   }

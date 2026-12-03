@@ -7,7 +7,12 @@
 // line, with the value rendered as its visible \uXXXX form. The formatter
 // formatValidationErrors escapes each schema issue's path and message, and the
 // three formatNameList helpers escape each file-supplied name. Returned library
-// values stay raw: the escape is display-only.
+// values stay raw: the escape is display-only. Sites covered by a follow-up
+// round (the gate group's wrapped library errors, uninstall's, the pack
+// remove lists, the git-ref and ref-parse lines, adopt's JSON refusal, the
+// override-layer refusal) live in exit-error-sites-escape-round2.test.ts, and
+// the three manifest-validation re-raises in
+// manifest-validation-escape.test.ts.
 //
 // Every control character in these inputs is built from a JS escape, never a
 // raw byte (check:no-raw-control-bytes).
@@ -51,9 +56,15 @@ async function exec(argv: string[]): Promise<Out> {
 }
 
 function noRaw(text: string): void {
-  for (const ch of ["\u0007", "\u001b", "\u202e", "\n\u0007"]) {
-    // "\n\u0007" guards against a forged line whose first char is a control.
-    if (ch !== "\n\u0007") expect(text).not.toContain(ch);
+  for (const ch of ["\u0007", "\u001b", "\u202e"]) {
+    expect(text).not.toContain(ch);
+  }
+  // No output line starts with the forged text: a site that escaped every
+  // control character of the payload EXCEPT its LF would print the rest of the
+  // value (`fake` plus the rendered ESC) as a line of its own, which the raw
+  // scan above cannot see. This is the residual the per-site escapes close.
+  for (const line of text.split("\n")) {
+    expect(line.startsWith("fake")).toBe(false);
   }
 }
 
@@ -234,6 +245,19 @@ describe("formatValidationErrors escapes each schema issue's path and message", 
     expect(r.stderr).toContain("fails schema validation:");
     expect(r.stderr).toContain('Unrecognized key: "evil\\u000A\\u0007\\u202Efake"');
     noRaw(r.stderr);
+  });
+});
+
+describe("the escape helpers keep the shared assertions honest", () => {
+  it("noRaw rejects a raw control character and a forged second line", () => {
+    expect(() => noRaw("header\n\u0007forged")).toThrow();
+    expect(() => noRaw("a\u0007b")).toThrow();
+    expect(() => noRaw("a\u001bb")).toThrow();
+    expect(() => noRaw("a\u202eb")).toThrow();
+    // The forged line alone (every character printable, because only the LF
+    // escaped the site's escape): the second half of the guard is what fails.
+    expect(() => noRaw("header\nfake\\u001B[31m")).toThrow();
+    expect(() => noRaw("header\n  - fine\n")).not.toThrow();
   });
 });
 

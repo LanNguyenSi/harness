@@ -46,18 +46,35 @@ export function buildProgram(opts: RunOptions = {}): Command {
     .version(VERSION)
     .configureOutput({
       writeOut: stdout,
-      // Commander's own parse errors (unknown option, unknown command, missing
-      // argument) write a single `error: <text>` line that quotes the offending
-      // argv token verbatim, so that token can carry a control character --
-      // including an LF that would split the line. Escape the whole line here
-      // (not per line: a parse error is one logical line, and its quoted value
-      // must stay inside it), then keep the single trailing newline Commander
-      // wrote so the message still ends as one line. Help and version text go
-      // through writeOut, which stays untouched.
-      writeErr: (s: string) => {
+      // Commander writes three kinds of text through writeErr: the help block
+      // it prints when a command is missing or a parse fails (multi-line, the
+      // line breaks are its layout), a parse error's `(Did you mean ...?)`
+      // suggestion line, and the error line itself (via outputError below).
+      // Escape one line at a time so every control character of every line is
+      // rendered while the line breaks of a help block survive. The error line
+      // that quotes an argv token arrives here already escaped (fully) by
+      // outputError, and the escape is idempotent, so it passes through
+      // unchanged.
+      writeErr: (s: string) => stderr(escapeControlCharsPerLineForDisplay(s)),
+      // outputError is used only for Commander's error messages, never for
+      // help. The message quotes the offending argv token verbatim, so it is
+      // escaped fully (not per line): an LF in the token becomes \u000A and
+      // stays inside the error line. Commander may append its own
+      // `\n(Did you mean ...?)` line for an unknown command or option; the
+      // suggested names come from the registered command and option names,
+      // never from argv, so that tail is split off first and kept as its own
+      // line. A token cannot forge the tail: Commander quotes it, so the
+      // quoted line always ends with a closing quote.
+      outputError: (s: string, write: (s: string) => void) => {
         const trailing = s.endsWith("\n") ? "\n" : "";
         const body = trailing ? s.slice(0, -1) : s;
-        stderr(`${escapeControlCharsForDisplay(body)}${trailing}`);
+        const tail = /\n(\(Did you mean .*\))$/.exec(body);
+        if (tail) {
+          const head = body.slice(0, tail.index);
+          write(`${escapeControlCharsForDisplay(head)}\n${escapeControlCharsForDisplay(tail[1]!)}${trailing}`);
+          return;
+        }
+        write(`${escapeControlCharsForDisplay(body)}${trailing}`);
       },
     })
     .exitOverride((err) => {
@@ -114,10 +131,14 @@ export async function run(opts: RunOptions = {}): Promise<number> {
       // The one choke point every exit message passes: each line is escaped
       // (src/io/display-text.ts), so every control, bidi and line-separator
       // character is neutralised while the message's own line breaks survive
-      // (a multi-line diagnostic stays a block). A value interpolated into a
-      // message escapes itself at its own site (LF becomes \u000A there), so
-      // no value can break a line here even though this pass keeps LF as a
-      // separator. Already-escaped text passes through unchanged, so a message
+      // (a multi-line diagnostic stays a block). Keeping LF as a separator is
+      // what lets a multi-line block through, and it makes per-site escaping
+      // the load-bearing guarantee: a value interpolated WITHOUT escaping at
+      // its own site could still split a line here, so every site that repeats
+      // a value escapes it (the manifest-validation re-raises rebuild their
+      // text from `err.issues` through the escaping formatter in
+      // src/cli/manifest-validation-text.ts) and every such site has its own
+      // test. Already-escaped text passes through unchanged, so a message
       // whose site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;

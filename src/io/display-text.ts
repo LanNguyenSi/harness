@@ -86,13 +86,20 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * The last print site, `src/cli/index.ts`'s `run()` catch (the two lines
  * that print a `HarnessExitError` message and an unexpected error's message)
  * escapes with `escapeControlCharsPerLineForDisplay` below, while `buildProgram`
- * wraps Commander's `writeErr` with `escapeControlCharsForDisplay` (a parse
- * error is one logical line quoting an argv token, so its LF is escaped too,
- * keeping the token inside the line). That pass neutralises every control,
- * bidi and separator character while keeping each message's own line breaks,
- * and every value interpolated into a message escapes itself at its own site
- * (LF becomes `\u000A` there), so no value can break a line: the only LF the
- * choke point preserves is one the message was written with.
+ * escapes Commander's error messages fully in its `outputError` hook (the one
+ * text that quotes an argv token, so its LF must not stay a separator) and its
+ * writeErr sink per line (help-on-error keeps its line layout). That per-line
+ * pass neutralises every control, bidi and separator character while keeping
+ * each message's own line breaks, WHICH MAKES PER-SITE ESCAPING THE LOAD-
+ * BEARING GUARANTEE: a value interpolated into a message WITHOUT escaping at
+ * its own site can still split a line at the choke point, because LF is kept
+ * there as a separator. Every site that repeats a value therefore escapes it
+ * (the manifest-validation re-raises in `src/cli/loader.ts`,
+ * `src/cli/diff/index.ts` and `src/cli/pack/reseed.ts` rebuild their text from
+ * `err.issues` through the escaping formatter in
+ * `src/cli/manifest-validation-text.ts`, since a zod issue message quotes a
+ * file-supplied key), and every such site has a test that drives it with an
+ * LF-carrying value.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * wizard relays as a multi-line block; fixed text and enum values such as

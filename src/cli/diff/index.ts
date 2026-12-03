@@ -6,6 +6,7 @@ import { ManifestParseError, parseManifest, type Manifest } from "../../schema/i
 import { EX_NOINPUT, EX_USAGE, HarnessExitError } from "../exit-codes.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { loadManifest, resolvePaths, type LoaderOptions } from "../loader.js";
+import { formatManifestValidationIssues } from "../manifest-validation-text.js";
 import { diffManifests, formatDiff, type Change } from "./engine.js";
 import {
   locateGitContext,
@@ -53,8 +54,10 @@ function parseRefSchema(parsed: unknown): Manifest {
     return parseManifest(parsed);
   } catch (err) {
     if (err instanceof ManifestParseError) {
+      // The issues (not `err.message`, which joins them verbatim) so a
+      // file-supplied key inside an issue message cannot forge a stderr line.
       throw new HarnessExitError(
-        `manifest at git ref failed schema validation:\n${err.message}`,
+        formatManifestValidationIssues(err, "manifest at git ref failed schema validation:"),
         EX_NOINPUT,
       );
     }

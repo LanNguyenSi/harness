@@ -5,10 +5,14 @@
 // line-separator character except LF is neutralised, while the line breaks
 // the message was written with survive (a multi-line diagnostic stays a
 // block), and text that is already escaped is printed unchanged (a site that
-// escaped its own value is not escaped twice). Every value interpolated into
-// a message escapes its own LF at its own site, so an LF reaching this pass is
-// always one the message was written with; a test below records that such a
-// message keeps its layout and that a value with an LF stays on one line.
+// escaped its own value is not escaped twice). Because LF is kept as a
+// separator here, the anti-forging work is the SITES' duty: every value
+// interpolated into a message is escaped at its own site (the manifest
+// validation re-raises rebuild their text from `err.issues` through
+// formatManifestValidationIssues, src/cli/manifest-validation-text.ts), and
+// each such site has its own test. A test below records that a message with
+// its own line break keeps its layout while a value with an LF stays inside
+// one line.
 //
 // Routes are real CLI paths whose message is not escaped at its own site, so
 // only the choke point can escape it: `validate --config <payload path>`
