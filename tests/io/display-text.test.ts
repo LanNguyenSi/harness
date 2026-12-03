@@ -92,4 +92,11 @@ describe("escapeControlCharsForDisplay", () => {
     const once = escapeControlCharsForDisplay(input);
     expect(escapeControlCharsForDisplay(once)).toBe(once);
   });
+
+  it("renders U+061C ARABIC LETTER MARK as a visible escape and leaves its neighbours alone", () => {
+    expect(escapeControlCharsForDisplay("a\u061Cb")).toBe("a\\u061Cb");
+    expect(escapeControlCharsForDisplay("a\u061Bb")).toBe("a\u061Bb");
+    expect(escapeControlCharsForDisplay("a\u061Db")).toBe("a\u061Db");
+  });
 });
+

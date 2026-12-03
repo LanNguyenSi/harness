@@ -218,11 +218,11 @@ function summariseDetection(d: DetectionResult): string {
   const lines: string[] = ["Environment probe:"];
   for (const r of d.runtimes) {
     const status = r.homeExists ? (r.settingsExists ? "configured" : "home only") : "not found";
-    lines.push(`  ${r.name.padEnd(12)} ${status} (${r.home})`);
+    lines.push(`  ${r.name.padEnd(12)} ${status} (${escapeControlCharsForDisplay(r.home)})`);
   }
-  lines.push(`  manifest    ${d.manifest.exists ? "present" : "absent"} (${d.manifest.path})`);
+  lines.push(`  manifest    ${d.manifest.exists ? "present" : "absent"} (${escapeControlCharsForDisplay(d.manifest.path)})`);
   if (d.mcpServers.length > 0) {
-    lines.push(`  MCP wired   ${d.mcpServers.map((s) => s.name).join(", ")}`);
+    lines.push(`  MCP wired   ${d.mcpServers.map((s) => escapeControlCharsForDisplay(s.name)).join(", ")}`);
   } else {
     lines.push(`  MCP wired   (none detected in the Claude Code user-scope registry)`);
   }
@@ -330,9 +330,9 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
         // (the old `!targetWritten` branch did) sent the operator into a
         // loop of redundant `harness apply` retries.
         const syncNote = r.targetWritten ? "" : " (already in sync)";
-        o.stderr(`wired into ${r.targetPath}${syncNote}\n`);
+        o.stderr(`wired into ${escapeControlCharsForDisplay(String(r.targetPath))}${syncNote}\n`);
         o.stderr(
-          `verify: claude -p "say hi" --settings ${r.targetPath} --output-format stream-json --include-hook-events\n`,
+          `verify: claude -p "say hi" --settings ${escapeControlCharsForDisplay(String(r.targetPath))} --output-format stream-json --include-hook-events\n`,
         );
       } else {
         // Outcome was drift-related and overwrite didn't confirm, or
@@ -390,7 +390,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
   try {
     const r = await apply(applyOpts);
     const generatedCodexPath = path.join(r.generatedDir, CODEX_CONFIG_BASENAME);
-    o.stderr(`\ncodex config generated at ${generatedCodexPath}\n`);
+    o.stderr(`\ncodex config generated at ${escapeControlCharsForDisplay(generatedCodexPath)}\n`);
     // Name the real file written: for a symlinked config that is the
     // link's resolved target, plus the link itself (task 1637fbc8).
     const install = r.codexConfigInstall;
@@ -398,15 +398,15 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
       (install?.configPath ?? o.codexConfigPath) +
       (install?.linkPath !== undefined ? ` (via symlink ${install.linkPath})` : "");
     if (install?.written) {
-      o.stderr(`codex config installed into ${writtenPath}\n`);
+      o.stderr(`codex config installed into ${escapeControlCharsForDisplay(writtenPath)}\n`);
       if (install.backupPath) {
-        o.stderr(`backup written to ${install.backupPath}\n`);
+        o.stderr(`backup written to ${escapeControlCharsForDisplay(install.backupPath)}\n`);
       }
       for (const retired of install.supersededSnapshots ?? []) {
-        o.stderr(`retired gate snapshot as ${retired}: the install replaced the hooks block it was taken from\n`);
+        o.stderr(`retired gate snapshot as ${escapeControlCharsForDisplay(retired)}: the install replaced the hooks block it was taken from\n`);
       }
     } else {
-      o.stderr(`codex config already up to date at ${writtenPath}\n`);
+      o.stderr(`codex config already up to date at ${escapeControlCharsForDisplay(writtenPath)}\n`);
     }
     for (const w of install?.snapshotWarnings ?? []) o.stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
     for (const hint of r.restartHints) o.stderr(`restart hint: ${escapeControlCharsForDisplay(hint)}\n`);
@@ -415,8 +415,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const recoveryHint = `harness apply --runtime codex --install${codexConfigFlag(o.codexConfigPath, "--codex-config")}`;
-    o.stderr(`\nFailed to generate codex config: ${message}\n`);
-    o.stderr(`To retry manually:\n  ${recoveryHint}\n`);
+    o.stderr(`\nFailed to generate codex config: ${escapeControlCharsForDisplay(message)}\n`);
+    o.stderr(`To retry manually:\n  ${escapeControlCharsForDisplay(recoveryHint)}\n`);
     return { runtime: "codex", recoveryHint };
   }
 }
@@ -833,7 +833,7 @@ async function ensureAgentTasksAuth(
       [
         "",
         "⚠ agent-tasks token is stored but the backend rejected it or could not be reached.",
-        `  bridge said: ${probe.message}`,
+        `  bridge said: ${escapeControlCharsForDisplay(probe.message)}`,
         "  The MCP will load but tool calls will fail until this resolves. Re-check with",
         "  `agent-tasks-mcp-bridge status` once your endpoint is reachable.",
         "",
@@ -1192,7 +1192,7 @@ async function runPostInitTail(t: PostInitTailOpts): Promise<InteractiveResult> 
   const validateClean = v.errorCount === 0;
   stderr(`\nharness validate: ${v.errorCount} error(s), ${v.warningCount} warning(s)\n`);
   for (const d of v.diagnostics) {
-    stderr(`  [${d.severity}] ${d.path}: ${d.message}\n`);
+    stderr(`  [${d.severity}] ${escapeControlCharsForDisplay(d.path)}: ${escapeControlCharsForDisplay(d.message)}\n`);
   }
 
   if (!validateClean) {
@@ -1280,14 +1280,14 @@ async function runPostInitTail(t: PostInitTailOpts): Promise<InteractiveResult> 
       [
         "",
         "Manifest written; no runtimes selected for wiring. To wire later:",
-        `  claude-code hooks: harness apply --target ${claudeSettingsPath} --merge`,
+        `  claude-code hooks: harness apply --target ${escapeControlCharsForDisplay(claudeSettingsPath)} --merge`,
         ...(mcpLines.length > 0
           ? [
               "  claude-code MCP:   re-run `harness init --interactive` and select claude-code, or run:",
-              ...mcpLines.map((l) => `    ${l}`),
+              ...mcpLines.map((l) => `    ${escapeControlCharsForDisplay(l)}`),
             ]
           : []),
-        `  codex:       harness apply --runtime codex --install${codexConfigFlag(codexConfigPath, "--codex-config")}`,
+        `  codex:       harness apply --runtime codex --install${escapeControlCharsForDisplay(codexConfigFlag(codexConfigPath, "--codex-config"))}`,
         "",
       ].join("\n"),
     );

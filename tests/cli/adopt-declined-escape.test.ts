@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { run } from "../../src/cli/index.js";
 
 // Built from escapes only (check:no-raw-control-bytes).
-const EVIL = "evil\nwarning: fake‮tail";
+const EVIL = "evil\nwarning: fake\u202Etail";
 const ESCAPED = "evil\\u000Awarning: fake\\u202Etail";
 
 const stub = vi.hoisted(() => ({ result: null as unknown }));
@@ -43,9 +43,41 @@ describe("harness adopt escapes the manifest path in the declined line", () => {
     const lines = out.split("\n").filter((l) => l.startsWith("adoption declined"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toBe(`adoption declined; ${ESCAPED} unchanged`);
-    expect(out).not.toContain("‮");
+    expect(out).not.toContain("\u202E");
     expect(out).not.toContain("\nwarning: fake");
     // The returned value is raw.
     expect(result.manifestPath).toBe(EVIL);
+  });
+
+  it("the success line prints the adopted names, settings path and manifest path escaped", async () => {
+    stub.result = {
+      outcome: "applied",
+      applied: true,
+      settingsPath: EVIL,
+      manifestPath: EVIL,
+      deadSettingsMcpNames: [],
+      driftCount: 3,
+      hookDriftCount: 1,
+      mcpDriftCount: 1,
+      adoptedNames: [EVIL],
+      adoptedMcpNames: [EVIL],
+      replacedMcpNames: [EVIL],
+    };
+    let out = "";
+    const code = await run({
+      argv: ["adopt", "settings.json", "--config", "unused.yaml"],
+      stdout: (s) => {
+        out += s;
+      },
+      stderr: () => {},
+    });
+    expect(code).toBe(0);
+    const lines = out.split("\n").filter((l) => l.startsWith("adopted "));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toBe(
+      `adopted 1 hook (${ESCAPED}) + 1 MCP server (${ESCAPED}); replaced existing manifest entry for: ${ESCAPED} from ${ESCAPED} into ${ESCAPED}`,
+    );
+    expect(out).not.toContain("\u202e");
+    expect(out).not.toContain("\nwarning: fake");
   });
 });
