@@ -5,6 +5,7 @@ import {
   type Manifest,
 } from "../../schema/index.js";
 import { remapDiagnosticPath, type StrippedIndexMaps } from "../../schema/removed-keys.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { LOCK_BASENAME, readLock } from "../../io/harness-lock.js";
 import { diffAssets } from "../diff/since-apply.js";
 import { loadMergedRaw, type LoaderOptions } from "../loader.js";
@@ -126,9 +127,31 @@ function checkLockDrift(manifestPath: string): Diagnostic[] {
   }));
 }
 
+/**
+ * Render the validate report the `harness validate` prose path prints (the
+ * `--json` route never calls this and keeps every `Diagnostic` raw). Each
+ * diagnostic's `path` and `message` are manifest-, lock- or schema-authored
+ * text: an MCP/CLI/hook name, a removed-key path, a lock-drift path, a zod
+ * issue path or message quoting a rejected key, each any non-empty string by
+ * schema. A control character left raw in one could recolour the terminal
+ * (ESC), reorder the rest of the line (a bidi override) or, with an embedded
+ * LF, forge a second report line at the run() print site (which keeps LF as a
+ * separator). This is the single choke point for the validate report: each
+ * value is escaped once with `escapeControlCharsForDisplay` (see
+ * `src/io/display-text.ts`), so every diagnostic stays one visible line and no
+ * terminal escape reaches the operator. `fmtDiagnostic` stays the pure layout
+ * formatter so the raw `path`/`message` remain available to the `--json`
+ * output and to the `harness add` callers, which escape at their own sites.
+ */
 export function formatReport(result: ValidateResult): string {
   if (result.diagnostics.length === 0) return "no validation findings\n";
-  const lines = result.diagnostics.map(fmtDiagnostic);
+  const lines = result.diagnostics.map((d) =>
+    fmtDiagnostic({
+      severity: d.severity,
+      path: escapeControlCharsForDisplay(d.path),
+      message: escapeControlCharsForDisplay(d.message),
+    }),
+  );
   lines.push("");
   lines.push(
     `${result.errorCount} error${result.errorCount === 1 ? "" : "s"}, ${result.warningCount} warning${result.warningCount === 1 ? "" : "s"}.`,
