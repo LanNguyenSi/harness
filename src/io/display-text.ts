@@ -80,7 +80,13 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * with the settings and config paths, and the `detection failed before
  * wizard could start` message with the caught error text),
  * `src/cli/doctor/format.ts` (every line `format()` returns, escaped once at
- * the join; the report object stays raw) and `src/cli/retention.ts` (the default warn sink; an
+ * the join; the report object stays raw), `src/cli/validate/index.ts`
+ * (`formatReport`, the `harness validate` prose report and the single choke
+ * point for it: it escapes each diagnostic's `path` and `message` once, so a
+ * manifest-, lock- or schema-authored control character stays one visible line
+ * while `fmtDiagnostic`, the `--json` output and the `harness add`
+ * pre-existing-error warning list keep them raw, and `harness add`'s own error
+ * site escapes the value it interpolates) and `src/cli/retention.ts` (the default warn sink; an
  * injected `warn` callback receives the raw message).
  *
  * The last print site, `src/cli/index.ts`'s `run()` catch: the

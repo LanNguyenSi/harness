@@ -96,6 +96,16 @@ describe("escapeControlCharsForDisplay", () => {
     expect(escapeControlCharsForDisplay(once)).toBe(once);
   });
 
+  it("single-escapes a validate diagnostic that is escaped at more than one site", () => {
+    // `harness add` prints `escapeControlCharsForDisplay(fmtDiagnostic(d))` and
+    // the apply/warning print loops escape the same string once more; this
+    // report line is therefore single-escaped, never doubled, at every site.
+    const raw = "hooks[x\u001b\u000a\u202ey].command: path does not exist";
+    const once = escapeControlCharsForDisplay(raw);
+    expect(once).toBe("hooks[x\\u001B\\u000A\\u202Ey].command: path does not exist");
+    expect(escapeControlCharsForDisplay(once)).toBe(once);
+  });
+
   it("renders U+061C ARABIC LETTER MARK as a visible escape and leaves its neighbours alone", () => {
     expect(escapeControlCharsForDisplay("a\u061Cb")).toBe("a\\u061Cb");
     expect(escapeControlCharsForDisplay("a\u061Bb")).toBe("a\u061Bb");
