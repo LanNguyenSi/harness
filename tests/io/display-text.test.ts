@@ -97,9 +97,9 @@ describe("escapeControlCharsForDisplay", () => {
   });
 
   it("single-escapes a validate diagnostic that is escaped at more than one site", () => {
-    // `harness add` prints `escapeControlCharsForDisplay(fmtDiagnostic(d))` and
-    // the apply/warning print loops escape the same string once more; this
-    // report line is therefore single-escaped, never doubled, at every site.
+    // `harness add` throws `escapeControlCharsForDisplay(fmtDiagnostic(d))` in a
+    // HarnessExitError and the run() catch escapes the message once more; this
+    // report line is therefore single-escaped, never doubled.
     const raw = "hooks[x\u001b\u000a\u202ey].command: path does not exist";
     const once = escapeControlCharsForDisplay(raw);
     expect(once).toBe("hooks[x\\u001B\\u000A\\u202Ey].command: path does not exist");
