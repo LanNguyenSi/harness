@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-06
+
 ### Fixed
 
 - The bug report issue template and the `init --interactive` wizard's Custom choice no longer describe removed surface. The template's Surface dropdown lists `policy_packs / packs` instead of the `policies` section (the `policies` key is a removed manifest key per `docs/CLI.md`), the harness version field asks for the output of `harness --version` with a placeholder on the current major instead of `0.x.y`, and the Node.js placeholder reads `22.x` to match `engines.node` `>=22`; `tests/scripts/issue-template.test.ts` pins the template against `package.json` (the Node placeholder's major is at least the engines major, the version placeholder never names a major older than the package's) and against the removed-manifest-key list in `docs/CLI.md` (no Surface option's leading word is a removed top-level key). The Custom profile choice now reads "Custom (advanced, à-la-carte composer)" and describes what the flow does (pick policy packs / MCP servers, the wizard composes a validate-clean starter manifest, may offer to install missing packages) instead of telling the operator to bail out and hand-edit, matching `docs/init-interactive.md`; `tests/cli/init-interactive.test.ts` asserts the choice text through the suite's prompt stub (#786; commit `06d779eb`).
