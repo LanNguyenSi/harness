@@ -7,6 +7,7 @@ import { FULL_TEMPLATE } from "../../src/cli/init/templates.js";
 import { SOLO_TEMPLATE, TEAM_TEMPLATE } from "../../src/cli/init/profiles.js";
 import { COMPOSABLE_PACKS, composeCustom } from "../../src/cli/init/composer.js";
 import { parseManifest, type Manifest } from "../../src/schema/index.js";
+import { KILL_SWITCH_WORD } from "../policy-packs/kill-switch-vocabulary.js";
 
 // Regression guard for task 70781cf6: the agent-facing deny envelope of
 // `gate-prod-destructive` used to name `harness pause --for <duration>`
@@ -63,8 +64,6 @@ import { parseManifest, type Manifest } from "../../src/schema/index.js";
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..", "..");
 const REFERENCE_YAML = path.join(REPO_ROOT, "docs", "examples", "full-manifest.yaml");
-
-const KILL_SWITCH_WORD = /\b(pause|resume)\b|\bgate\s+(?:disable|enable)\b/i;
 
 // Finding 1(b): manifest.policy_packs[].config.ux.run. `config` is an
 // untyped `Record<string, unknown>` in the schema (each pack owns its own
