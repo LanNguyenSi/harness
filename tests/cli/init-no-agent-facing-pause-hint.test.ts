@@ -65,7 +65,6 @@ const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..", "..");
 const REFERENCE_YAML = path.join(REPO_ROOT, "docs", "examples", "full-manifest.yaml");
 
-
 // Finding 1(b): manifest.policy_packs[].config.ux.run. `config` is an
 // untyped `Record<string, unknown>` in the schema (each pack owns its own
 // config shape), so `ux`/`run` are read defensively rather than assumed.
