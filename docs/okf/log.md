@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-06
+
+- 2026-12-06T08:35:24Z, Re-stamped gate-kill-switch and codex-adapter-parity-gaps after the branch-protection instructions stopped carrying the gate-disable recipe (they now point at the pack doc's operator section). Re-verified: the blocker matchers and their anchor, the per-runtime instructions with their Runtime section, and the disable procedure, which the pack doc still documents per runtime.
+
 ## 2026-12-03
 
 - 2026-12-03T18:53:50Z, Re-stamped codex-adapter-parity-gaps.md, gate-kill-switch.md and manifest-validation-scope.md after the remaining exit-error sites were escaped (#802): values in messages now pass through the display escape, wording and exit codes are unchanged; every gate-kill-switch and manifest-validation-scope citation reads its anchor at the shifted line, the parity-gaps claims on apply and pack remove hold.
