@@ -61,6 +61,8 @@ import {
 const DEFAULT_SETTINGS_REL = path.join(".claude", "settings.json");
 
 export interface GateDisableOptions {
+  /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
+  onWarning?: (message: string) => void;
   /** `~/.claude/settings.json` override (test injection / non-default install). */
   settingsPath?: string;
   /**
@@ -320,6 +322,10 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   // Raw retention lines the retires' prunes report (`../retention.ts`), for
   // the result; the CLI caller prints them through its own io.
   const warnings: string[] = [];
+  const warn = (m: string): void => {
+    warnings.push(m);
+    opts.onWarning?.(m);
+  };
 
   const found = listLiveSnapshots(settingsPath);
   if (!found.ok) {
@@ -330,7 +336,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
         `settingsBackupPath names the file as it was before the disable) and run this again.`,
     );
   }
-  const { target, spent } = chooseSnapshot(found.live, parsed, beforeSha, settingsPath, warnings);
+  const { target, spent } = chooseSnapshot(found.live, parsed, beforeSha, settingsPath, warn);
   const step =
     target === undefined ? 0 : Math.max(...target.snapshot.removed.map((r) => r.step ?? 0), 0) + 1;
   const stepped: RemovedGroup[] = removed.map((r) => ({ ...r, step }));
@@ -344,7 +350,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
       : relocated
         ? path.join(path.dirname(entry), path.basename(target.path))
         : target.path;
-    const retired = retireSpent(spent, settingsPath, warnings);
+  const retired = retireSpent(spent, settingsPath, warn);
   // The snapshots still live after that retire, for a refusal that names the ones beside the file.
   const stillLive = found.live.filter((l) => !spent.includes(l));
 
@@ -465,7 +471,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   let carriedFrom: { from: string; to: string } | undefined;
   if (relocated && target !== undefined) {
     try {
-      carriedFrom = { from: target.path, to: supersedeSnapshot(target.path, (m) => warnings.push(m)) };
+      carriedFrom = { from: target.path, to: supersedeSnapshot(target.path, warn) };
     } catch (err) {
       throw new GateDisableError(
         `removed ${removed.length} hook group(s) from ${settingsPath} and merged the live snapshot into ${snapPath}, ` +
@@ -493,12 +499,12 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
  * Retires the spent snapshots a disable walked past, returning their retired
  * names. A failed rename stops the disable before it writes anything, naming
  * the snapshot and the way out instead of a bare errno. Retention problems
- * the retire's prune reports (`../retention.ts`) are pushed onto `warnings`.
+ * the retire's prune reports (`../retention.ts`) go to `warn`.
  */
-function retireSpent(spent: LiveSnapshot[], settingsPath: string, warnings: string[]): string[] {
+function retireSpent(spent: LiveSnapshot[], settingsPath: string, warn: (message: string) => void): string[] {
   return spent.map((l) => {
     try {
-      return retireSnapshot(l.path, (m) => warnings.push(m));
+      return retireSnapshot(l.path, warn);
     } catch (err) {
       throw new GateDisableError(
         `the live gate snapshot ${l.path} is spent (${settingsPath} holds every group it names, enable would only ` +
@@ -528,7 +534,7 @@ function chooseSnapshot(
   parsed: ParsedSettings,
   beforeSha: string,
   settingsPath: string,
-  warnings: string[],
+  warn: (message: string) => void,
 ): { target: LiveSnapshot | undefined; spent: LiveSnapshot[] } {
   const spent: LiveSnapshot[] = [];
   for (const candidate of live) {
@@ -539,7 +545,7 @@ function chooseSnapshot(
       spent.push(candidate);
       continue;
     }
-  const retired = retireSpent(spent, settingsPath, warnings);
+    const retired = retireSpent(spent, settingsPath, warn);
     const problems = [
       ...(plan.restored.length > 0
         ? [

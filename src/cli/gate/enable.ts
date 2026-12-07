@@ -50,6 +50,8 @@ import {
 const DEFAULT_SETTINGS_REL = path.join(".claude", "settings.json");
 
 export interface GateEnableOptions {
+  /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
+  onWarning?: (message: string) => void;
   /** `~/.claude/settings.json` override. */
   settingsPath?: string;
   /** Override the home dir used to compute the default settings path. */
@@ -172,7 +174,10 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   // caller prints them through its own io (never to the process stderr).
   const warnings: string[] = [];
   const retire = (snapPath: string, restoredCount: number): string =>
-    retireApplied(snapPath, settingsPath, restoredCount, (m) => warnings.push(m));
+    retireApplied(snapPath, settingsPath, restoredCount, (m) => {
+      warnings.push(m);
+      opts.onWarning?.(m);
+    });
 
   // Reads and writes go to the file itself, so a settings.json that is a
   // symlink stays one; the snapshots of either spelling are found by the listing.

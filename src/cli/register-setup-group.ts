@@ -497,8 +497,21 @@ export function registerSetupGroup(
         // other refusal does, instead of only the plain-text message
         // `run()`'s top-level catch would otherwise print.
         let result: Awaited<ReturnType<typeof apply>>;
+        // The target backup's retention lines are printed as they happen, so
+        // a later write failure still shows them; the final loop below skips
+        // each line printed here once (the result and `--json` keep them all).
+        const printedEarly: string[] = [];
         try {
           result = await apply({
+            // `--json` prints no prose warnings: its `warnings` array carries them.
+            ...(options.json
+              ? {}
+              : {
+                  onWarning: (w: string) => {
+                    printedEarly.push(w);
+                    stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+                  },
+                }),
             ...(options.config !== undefined ? { configPath: options.config } : {}),
             ...(options.project !== undefined ? { project: options.project } : {}),
             ...(options.dryRun ? { dryRun: true } : {}),
@@ -704,6 +717,11 @@ export function registerSetupGroup(
         // `result.warnings` itself stays raw (the `--json` path above
         // prints it through JSON's own escaping).
         for (const w of result.warnings) {
+          const early = printedEarly.indexOf(w);
+          if (early >= 0) {
+            printedEarly.splice(early, 1);
+            continue;
+          }
           stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         for (const w of result.codexConfigInstall?.snapshotWarnings ?? []) {

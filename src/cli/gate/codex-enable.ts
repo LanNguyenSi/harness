@@ -32,6 +32,8 @@ import { GateEnableError } from "./enable.js";
 import { backupPath, sha256Hex } from "./snapshot.js";
 
 export interface CodexGateEnableOptions {
+  /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
+  onWarning?: (message: string) => void;
   configPath?: string;
   homeDir?: string;
   /** Restore even when the config was edited since the snapshot. */
@@ -194,7 +196,10 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
       live.path,
       retire.why,
       (m) => new GateEnableError(m),
-      (m) => warnings.push(m),
+      (m) => {
+        warnings.push(m);
+        opts.onWarning?.(m);
+      },
       done,
       backup !== undefined ? [backup] : [],
     );

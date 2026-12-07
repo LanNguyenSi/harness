@@ -37,6 +37,8 @@ import {
 import { backupPath, sha256Hex } from "./snapshot.js";
 
 export interface CodexGateDisableOptions {
+  /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
+  onWarning?: (message: string) => void;
   /** `~/.codex/config.toml` override. */
   configPath?: string;
   /** Test-injectable home dir for the default config path. */
@@ -181,7 +183,10 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
         live.path,
         spent.why,
         (m) => new GateDisableError(m),
-        (m) => warnings.push(m),
+        (m) => {
+          warnings.push(m);
+          opts.onWarning?.(m);
+        },
         done,
       );
       retired = { from: live.path, to, ...spent };
