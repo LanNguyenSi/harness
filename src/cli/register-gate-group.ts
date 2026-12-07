@@ -39,6 +39,11 @@ export function registerGateGroup(
   io: { stdout: (s: string) => void; stderr: (s: string) => void },
 ): void {
   const { stdout, stderr } = io;
+  // One retention line (`../retention.ts`), raw from the command, printed
+  // through this io in the setup group's warning form (display escaping).
+  const printPruneWarning = (w: string): void => {
+    stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+  };
   // `harness gate` — operator escape hatch for hard-blocking hooks.
   // A hard-blocking PreToolUse hook can lock a Claude session out of every
   // Bash call, and any recovery that is itself a Bash invocation gets caught
@@ -72,7 +77,11 @@ export function registerGateGroup(
       // The restore command the output prints has to reach the same settings file as this call.
       const enableTarget = options.settings ? ` ${settingsFlag(options.settings)}` : "";
       try {
-        const result = runGateDisable(runtime, options);
+        // Retention problems from this call's retires (`../retention.ts`)
+        // are printed as they happen, so a refusal after a retire still
+        // shows them; the display escaping is the terminal print, same form
+        // as the setup group's warning loop.
+        const result = runGateDisable(runtime, options, printPruneWarning);
         const plural = runtime === "codex" ? "hook units" : "hook groups";
         if (result.mode === "list") {
           if (result.candidates.length === 0) {
@@ -173,10 +182,12 @@ export function registerGateGroup(
             ? codexGateEnable({
                 ...(options.config ? { configPath: options.config } : {}),
                 ...(options.force ? { force: true } : {}),
+                onWarning: printPruneWarning,
               })
             : gateEnable({
                 ...(options.settings ? { settingsPath: options.settings } : {}),
                 ...(options.force ? { force: true } : {}),
+                onWarning: printPruneWarning,
               });
         const target = "configPath" in result ? result.configPath : result.settingsPath;
         const stillDisabled = "stillDisabled" in result ? result.stillDisabled : [];
@@ -388,12 +399,21 @@ interface GateDisableView {
 function runGateDisable(
   runtime: "claude" | "codex",
   options: { matcher?: string; settings?: string; config?: string },
+  onWarning: (message: string) => void,
 ): GateDisableView {
-  const empty = { candidates: [], backupPath: "", snapshotPath: "", removed: [], merged: false, retiredSpent: [] };
+  const empty = {
+    candidates: [],
+    backupPath: "",
+    snapshotPath: "",
+    removed: [],
+    merged: false,
+    retiredSpent: [],
+  };
   if (runtime === "codex") {
     const r = codexGateDisable({
       ...(options.matcher ? { matcher: options.matcher } : {}),
       ...(options.config ? { configPath: options.config } : {}),
+      onWarning,
     });
     if (r.mode === "list") return { ...empty, mode: "list", path: r.configPath, candidates: r.candidates };
     return {
@@ -409,6 +429,7 @@ function runGateDisable(
   const r = gateDisable({
     ...(options.matcher ? { matcher: options.matcher } : {}),
     ...(options.settings ? { settingsPath: options.settings } : {}),
+    onWarning,
   });
   if (r.mode === "list") return { ...empty, mode: "list", path: r.settingsPath, candidates: r.candidates };
   return {

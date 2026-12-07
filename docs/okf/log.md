@@ -2,6 +2,12 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-07
+
+- 2026-12-07T12:40:26Z, gate-kill-switch: seven citations whose anchor names a function signature now cite that signature as a single line instead of a range of the code before it; claims unchanged.
+- 2026-12-07T12:33:06Z, Re-stamped gate-kill-switch and codex-adapter-parity-gaps after the gate and apply commands started printing each prune warning as it happens (`onWarning`); gate-kill-switch's citations into the changed gate files were re-pointed onto their anchors (the supersede anchor now reads `supersedeSnapshot(target.path,`), no claim changed.
+- 2026-12-07T12:12:38Z, Re-stamped gate-kill-switch and codex-adapter-parity-gaps after the retention prune warnings were routed to each command's own stderr (`warn` sinks in the gate and apply retire and backup paths, `warnings` on the gate results): gate-kill-switch's citations were re-pointed by line only and its retention claims (newest 5 kept, nothing removed while a live snapshot cannot be read) still hold; neither doc says where a prune warning is printed.
+
 ## 2026-12-06
 
 - 2026-12-06T08:35:24Z, Re-stamped gate-kill-switch and codex-adapter-parity-gaps after the branch-protection instructions stopped carrying the gate-disable recipe (they now point at the pack doc's operator section). Re-verified: the blocker matchers and their anchor, the per-runtime instructions with their Runtime section, and the disable procedure, which the pack doc still documents per runtime.

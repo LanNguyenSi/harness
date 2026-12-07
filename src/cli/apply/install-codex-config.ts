@@ -2459,6 +2459,9 @@ export function writeCodexConfigInstall(
           snapPath,
           "superseded",
           (m) => new Error(m),
+          // The retire's prune reports into the same warnings the caller
+          // prints through its io (and `--json` carries).
+          (m) => warnings.push(m),
           "the config was installed, but ",
           result.backupPath !== undefined ? [result.backupPath] : [],
         ),

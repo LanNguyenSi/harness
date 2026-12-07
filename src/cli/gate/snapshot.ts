@@ -259,19 +259,23 @@ export function retiredSnapshotPath(snapPath: string): string {
  * Retire `snapPath` as superseded (rename it, keep it for audit, newest 5) and return
  * the new path: its groups were merged into a snapshot beside the file they
  * were removed from, so it is not restored and never offered again.
+ * `warn` receives one raw line per retention problem found after the rename:
+ * the caller's own sink (the CLI prints it through its io, a library caller
+ * may collect or drop it); `../retention.ts` keeps its default sink only for
+ * its own direct callers.
  */
-export function supersedeSnapshot(snapPath: string): string {
+export function supersedeSnapshot(snapPath: string, warn: (message: string) => void): string {
   const to = `${snapPath.slice(0, -SNAPSHOT_BASENAME_SUFFIX.length)}${SUPERSEDED_SNAPSHOT_SUFFIX}`;
   fs.renameSync(snapPath, to);
-  pruneAfterRetire(to);
+  pruneAfterRetire(to, warn);
   return to;
 }
 
-/** Retire `snapPath` (rename it, keep it for audit, newest 5) and return the new path. */
-export function retireSnapshot(snapPath: string): string {
+/** Retire `snapPath` (rename it, keep it for audit, newest 5) and return the new path. `warn` is the caller's sink for retention problems (see `supersedeSnapshot`). */
+export function retireSnapshot(snapPath: string, warn: (message: string) => void): string {
   const to = retiredSnapshotPath(snapPath);
   fs.renameSync(snapPath, to);
-  pruneAfterRetire(to);
+  pruneAfterRetire(to, warn);
   return to;
 }
 
@@ -280,13 +284,14 @@ export function retireSnapshot(snapPath: string): string {
  * newest few retired snapshots in its directory and the newest few dated
  * `<settings>.bak.<stamp>` backups of the file it was taken for, which no
  * live snapshot needs once this one is retired. The file just retired stays.
- * Best effort: never throws, the retire has already happened.
+ * Best effort: never throws, the retire has already happened. `warn` is the
+ * caller's sink for the lines `../retention.ts` reports.
  */
-function pruneAfterRetire(retired: string): void {
+function pruneAfterRetire(retired: string, warn: (message: string) => void): void {
   const dir = path.dirname(retired);
-  pruneRetiredSnapshots(dir, SNAPSHOT_BASENAME_PREFIX, { exclude: [retired] });
+  pruneRetiredSnapshots(dir, SNAPSHOT_BASENAME_PREFIX, { exclude: [retired], warn });
   const target = snapshotTargetName(retired);
-  if (target !== null) pruneDatedBackups(path.join(dir, target), "bak");
+  if (target !== null) pruneDatedBackups(path.join(dir, target), "bak", { warn });
 }
 
 export interface LiveSnapshot {
