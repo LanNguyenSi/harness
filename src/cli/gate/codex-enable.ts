@@ -59,6 +59,8 @@ interface SnapshotBase extends EnableBase {
   missing: string[];
   /** The snapshot considered, under its retired name once it was retired. */
   snapshotPath: string;
+  /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+  warnings: string[];
 }
 
 export type CodexGateEnableResult =
@@ -183,12 +185,16 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
   // snapshot the file already matches (or whose units are all enabled after
   // a forced restore), which the next enable retires.
   let retired: CodexRetiredSnapshot | null = null;
+  // Raw retention lines the retire's prune reports (`../retention.ts`), for
+  // the result; the CLI caller prints them through its own io.
+  const warnings: string[] = [];
   if (retire !== null) {
     const done = backup !== undefined ? `restored ${restoredCount} hook unit(s) into ${requestedPath}, but ` : "";
     const to = retireCodexSnapshot(
       live.path,
       retire.why,
       (m) => new GateEnableError(m),
+      (m) => warnings.push(m),
       done,
       backup !== undefined ? [backup] : [],
     );
@@ -202,6 +208,7 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
     remaining: own.slice(1).map((l) => l.path),
     missing,
     snapshotPath: retired?.to ?? live.path,
+    warnings,
   };
   if (backup === undefined) return { ...base, mode: "already-restored" };
   return { ...base, mode: "restored", backupPath: backup, restoredCount, skippedEnabled: skipped };

@@ -775,7 +775,7 @@ describe("gate disable and enable cycles: retention", () => {
         removed: [],
       }),
     );
-    retireSnapshot(other);
+    retireSnapshot(other, () => {});
     expect(names()).toContain(liveName);
     expect(fs.existsSync(snap.settingsBackupPath)).toBe(true);
     expect(gateEnable({ settingsPath }).mode).toBe("restored");

@@ -73,6 +73,12 @@ export function registerGateGroup(
       const enableTarget = options.settings ? ` ${settingsFlag(options.settings)}` : "";
       try {
         const result = runGateDisable(runtime, options);
+        // Retention problems from this call's retires (`../retention.ts`):
+        // the display escaping is the terminal print, same form as the
+        // setup group's warning loop (the result's strings stay raw).
+        for (const w of result.warnings) {
+          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+        }
         const plural = runtime === "codex" ? "hook units" : "hook groups";
         if (result.mode === "list") {
           if (result.candidates.length === 0) {
@@ -187,6 +193,14 @@ export function registerGateGroup(
         const foreign = "foreign" in result ? result.foreign : [];
         // Codex only: another config's snapshots, each with the `--config` that restores it.
         const skippedForeign = "skippedForeign" in result ? result.skippedForeign : [];
+        // Retention problems from this call's retire (`../retention.ts`):
+        // printed through this command's io in the setup group's warning
+        // form (display escaping; the result's strings stay raw), before
+        // any refusal below so a retire that already happened is reported.
+        const pruneWarnings = "warnings" in result ? result.warnings : [];
+        for (const w of pruneWarnings) {
+          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+        }
         if (result.mode === "no-snapshots") {
           if (stillDisabled.length === 0 && foreign.length === 0 && skippedForeign.length === 0) {
             stdout(`no gate-disable snapshots found next to ${target}; nothing to restore.\n`);
@@ -382,6 +396,8 @@ interface GateDisableView {
   retiredSpent: string[];
   /** Claude only: the snapshot a merge moved beside the file the settings path leads to, and what it was retired as. */
   carriedFrom?: { from: string; to: string };
+  /** Raw retention lines from this call's retires' prunes, for the stderr warning loop. */
+  warnings: string[];
 }
 
 /** Runs the disable verb for one runtime and flattens both results into the one shape the printer reads. */
@@ -389,7 +405,15 @@ function runGateDisable(
   runtime: "claude" | "codex",
   options: { matcher?: string; settings?: string; config?: string },
 ): GateDisableView {
-  const empty = { candidates: [], backupPath: "", snapshotPath: "", removed: [], merged: false, retiredSpent: [] };
+  const empty = {
+    candidates: [],
+    backupPath: "",
+    snapshotPath: "",
+    removed: [],
+    merged: false,
+    retiredSpent: [],
+    warnings: [],
+  };
   if (runtime === "codex") {
     const r = codexGateDisable({
       ...(options.matcher ? { matcher: options.matcher } : {}),
@@ -403,6 +427,7 @@ function runGateDisable(
       backupPath: r.backupPath,
       snapshotPath: r.snapshotPath,
       removed: r.neutralised.map((u) => ({ event: u.event, index: u.eventIndex, matcher: u.matcher })),
+      warnings: r.warnings,
       ...(r.retired !== null ? { retired: r.retired } : {}),
     };
   }
@@ -419,6 +444,7 @@ function runGateDisable(
     snapshotPath: r.snapshotPath,
     merged: r.merged,
     retiredSpent: r.retired,
+    warnings: r.warnings,
     ...(r.carriedFrom !== undefined ? { carriedFrom: r.carriedFrom } : {}),
     removed: r.removed.map((g) => ({
       event: g.event,

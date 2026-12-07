@@ -23,13 +23,13 @@ vi.mock("../../../src/cli/gate/snapshot.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/cli/gate/snapshot.js")>();
   return {
     ...actual,
-    retireSnapshot: (snapPath: string) => {
+    retireSnapshot: (snapPath: string, warn: (message: string) => void) => {
       fault.onRetire?.(snapPath);
-      return actual.retireSnapshot(snapPath);
+      return actual.retireSnapshot(snapPath, warn);
     },
-    supersedeSnapshot: (snapPath: string) => {
+    supersedeSnapshot: (snapPath: string, warn: (message: string) => void) => {
       fault.onRetire?.(snapPath);
-      return actual.supersedeSnapshot(snapPath);
+      return actual.supersedeSnapshot(snapPath, warn);
     },
   };
 });

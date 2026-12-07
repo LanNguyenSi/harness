@@ -86,6 +86,8 @@ export type GateEnableResult =
       alreadyBack: string[];
       /** `--force` only: groups of the file taken as back for a snapshot group with the same event and matcher, with both groups' commands. */
       accepted: string[];
+      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      warnings: string[];
     }
   | {
       mode: "restored";
@@ -100,6 +102,8 @@ export type GateEnableResult =
       alreadyBack: string[];
       /** `--force` only: groups of the file taken as back for a snapshot group with the same event and matcher, with both groups' commands. */
       accepted: string[];
+      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      warnings: string[];
     };
 
 export class GateEnableError extends Error {
@@ -164,6 +168,11 @@ function readCurrentSettings(settingsPath: string, missingWayOut: string): Curre
 
 export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   const settingsPath = resolveSettingsPath(opts);
+  // Raw retention lines from the retire's prune, for the result; the CLI
+  // caller prints them through its own io (never to the process stderr).
+  const warnings: string[] = [];
+  const retire = (snapPath: string, restoredCount: number): string =>
+    retireApplied(snapPath, settingsPath, restoredCount, (m) => warnings.push(m));
 
   // Reads and writes go to the file itself, so a settings.json that is a
   // symlink stays one; the snapshots of either spelling are found by the listing.
@@ -201,11 +210,12 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
     return {
       mode: "already-restored",
       settingsPath,
-      snapshotPath: retireApplied(newest.path, settingsPath, 0),
+      snapshotPath: retire(newest.path, 0),
       remaining,
       foreign,
       alreadyBack: [],
       accepted: [],
+      warnings,
     };
   }
 
@@ -236,11 +246,12 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
     return {
       mode: "already-restored",
       settingsPath,
-      snapshotPath: retireApplied(newest.path, settingsPath, 0),
+      snapshotPath: retire(newest.path, 0),
       remaining,
       foreign,
       alreadyBack,
       accepted,
+      warnings,
     };
   }
 
@@ -279,12 +290,13 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   return {
     mode: "restored",
     settingsPath,
-    snapshotPath: retireApplied(newest.path, settingsPath, plan.restored.length),
+    snapshotPath: retire(newest.path, plan.restored.length),
     restoredCount: plan.restored.length,
     remaining,
     foreign,
     alreadyBack,
     accepted,
+    warnings,
   };
 }
 
@@ -292,11 +304,17 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
  * Retires the snapshot this call applied (or found applied). A failed rename
  * is reported with what was done and the way out instead of a bare errno: a
  * snapshot left live is harmless (the next enable finds its groups back and
- * retires it), but the operator must know it is still there.
+ * retires it), but the operator must know it is still there. `warn` receives
+ * the retention problems the retire's prune reports, for the caller's result.
  */
-function retireApplied(snapPath: string, settingsPath: string, restoredCount: number): string {
+function retireApplied(
+  snapPath: string,
+  settingsPath: string,
+  restoredCount: number,
+  warn: (message: string) => void,
+): string {
   try {
-    return retireSnapshot(snapPath);
+    return retireSnapshot(snapPath, warn);
   } catch (err) {
     throw new GateEnableError(
       `${restoredCount > 0 ? `restored ${restoredCount} hook group(s) into ${settingsPath}` : `${settingsPath} needed no write`}, ` +

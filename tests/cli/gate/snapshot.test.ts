@@ -35,6 +35,11 @@ import {
 } from "../../../src/cli/gate/snapshot.js";
 import { isCaseInsensitiveFilesystem } from "../../_helpers/case-sensitivity.js";
 
+/** Sink for `retireSnapshot`/`supersedeSnapshot` in these unit tests: the
+ * CLI paths' stderr routing is covered by the retention warning tests;
+ * these exercise the renames and the pruning, not the printing. */
+const quiet = (): void => {};
+
 let tmp: string;
 
 /** Whether the temp directory's filesystem folds the case of names (APFS and HFS+ by default). */
@@ -231,7 +236,7 @@ describe("retireSnapshot / listLiveSnapshots", () => {
   it("retireSnapshot renames the file, keeps the content and returns the new path", () => {
     const live = put("2026-08-01T10:00:00.000Z");
     const before = fs.readFileSync(live, "utf8");
-    const retired = retireSnapshot(live);
+    const retired = retireSnapshot(live, quiet);
     expect(retired).toBe(retiredSnapshotPath(live));
     expect(fs.existsSync(live)).toBe(false);
     expect(fs.readFileSync(retired, "utf8")).toBe(before);
@@ -240,7 +245,7 @@ describe("retireSnapshot / listLiveSnapshots", () => {
   it("lists live snapshots newest first by createdAt, ignoring mtime and retired files", () => {
     const older = put("2026-08-01T10:00:00.000Z", {}, 9_000_000);
     const newer = put("2026-08-02T10:00:00.000Z", {}, 1_000_000);
-    retireSnapshot(put("2026-08-03T10:00:00.000Z"));
+    retireSnapshot(put("2026-08-03T10:00:00.000Z"), quiet);
     const r = listLiveSnapshots(settings());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -612,7 +617,7 @@ describe("retention on retire", () => {
   it("keeps the newest 5 retired snapshots and the newest 5 settings backups", () => {
     for (let n = 1; n <= 7; n++) bak(n);
     for (let n = 1; n <= 6; n++) fs.writeFileSync(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.restored.json`), "{}");
-    retireSnapshot(live(7));
+    retireSnapshot(live(7), quiet);
     // 6 earlier + the one just retired = 7 retired snapshots, 5 stay; 7 backups, 5 stay.
     expect(retiredNames()).toEqual([3, 4, 5, 6, 7].map((n) => `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.restored.json`));
     expect(bakNames()).toEqual([3, 4, 5, 6, 7].map((n) => `settings.json.bak.${day(n)}`));
@@ -620,7 +625,7 @@ describe("retention on retire", () => {
 
   it("supersedeSnapshot prunes the retired snapshots the same way", () => {
     for (let n = 1; n <= 6; n++) fs.writeFileSync(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.superseded.json`), "{}");
-    supersedeSnapshot(live(7));
+    supersedeSnapshot(live(7), quiet);
     expect(retiredNames()).toHaveLength(5);
     expect(retiredNames()).not.toContain(`${SNAPSHOT_BASENAME_PREFIX}${day(1)}.superseded.json`);
   });
@@ -633,7 +638,7 @@ describe("retention on retire", () => {
       bak(n);
     }
     // A second live snapshot of the same file is retired; the first stays live.
-    retireSnapshot(live(2, { settingsBackupPath: path.join(tmp, "settings.json.bak.elsewhere") }));
+    retireSnapshot(live(2, { settingsBackupPath: path.join(tmp, "settings.json.bak.elsewhere") }), quiet);
     expect(fs.existsSync(oldLive)).toBe(true);
     expect(fs.existsSync(oldBak)).toBe(true);
     // The newest 5 (days 13..17) plus the snapshot just retired, which is never pruned.
@@ -643,13 +648,13 @@ describe("retention on retire", () => {
 
   it("keeps the file it just retired even when its stamp is the oldest", () => {
     for (let n = 10; n <= 16; n++) fs.writeFileSync(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.restored.json`), "{}");
-    const retired = retireSnapshot(live(1));
+    const retired = retireSnapshot(live(1), quiet);
     expect(fs.existsSync(retired)).toBe(true);
   });
 
   it("does not prune the backups of a file another snapshot was taken for", () => {
     for (let n = 1; n <= 8; n++) fs.writeFileSync(path.join(tmp, `settings.local.json.bak.${day(n)}`), "{}");
-    retireSnapshot(live(9));
+    retireSnapshot(live(9), quiet);
     expect(names().filter((n) => n.startsWith("settings.local.json.bak."))).toHaveLength(8);
   });
 
@@ -658,7 +663,7 @@ describe("retention on retire", () => {
       fs.writeFileSync(path.join(tmp, `settings.local.json.bak.${day(n)}`), "{}");
       bak(n);
     }
-    retireSnapshot(live(8, { settingsPath: path.join(tmp, "settings.local.json") }));
+    retireSnapshot(live(8, { settingsPath: path.join(tmp, "settings.local.json") }), quiet);
     expect(names().filter((n) => n.startsWith("settings.local.json.bak."))).toEqual(
       [3, 4, 5, 6, 7].map((n) => `settings.local.json.bak.${day(n)}`),
     );
@@ -672,7 +677,7 @@ describe("retention on retire", () => {
     }
     const junk = path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(9)}.json`);
     fs.writeFileSync(junk, "not json");
-    const to = retireSnapshot(junk);
+    const to = retireSnapshot(junk, quiet);
     expect(fs.existsSync(to)).toBe(true);
     expect(retiredNames()).toHaveLength(5);
     expect(bakNames()).toHaveLength(8);
@@ -680,7 +685,7 @@ describe("retention on retire", () => {
 
   it("a retire failure still throws and prunes nothing", () => {
     for (let n = 1; n <= 8; n++) fs.writeFileSync(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(n)}.restored.json`), "{}");
-    expect(() => retireSnapshot(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(99)}.json`))).toThrow();
+    expect(() => retireSnapshot(path.join(tmp, `${SNAPSHOT_BASENAME_PREFIX}${day(99)}.json`), quiet)).toThrow();
     expect(retiredNames()).toHaveLength(8);
   });
 });

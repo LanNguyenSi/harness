@@ -1,17 +1,22 @@
-// The retention pruner's default warn sink (`harness apply --target` and
-// the gate paths call it without a `warn` callback) prints pruning problems
-// with control characters escaped. Each message names a path read from a
-// directory listing or built from one (a live gate snapshot beside the
-// target, a backup file), and a file name can carry LF or ESC, so an
-// unescaped one could forge a second `warning:` line or write terminal
-// escapes to the operator's terminal. Only the DEFAULT sink is escaped: an
-// injected `warn` callback receives the raw message, because its caller may
-// log or return it (that is data, not a terminal print).
+// The retention pruner's default warn sink (direct library callers of
+// `pruneRetiredSnapshots`/`pruneDatedBackups` without a `warn` callback)
+// prints pruning problems with control characters escaped. Each message
+// names a path read from a directory listing or built from one (a live gate
+// snapshot beside the target, a backup file), and a file name can carry LF
+// or ESC, so an unescaped one could forge a second `warning:` line or write
+// terminal escapes to the operator's terminal. Only the DEFAULT sink is
+// escaped at the pruner: an injected `warn` callback receives the raw
+// message, because its caller may log or return it (that is data, not a
+// terminal print). The CLI injects its own sink everywhere, collects the
+// raw lines, and escapes them when it prints them through its io.
 //
-// The default sink writes to the process's real stderr, so the two print
-// cases run in a child process importing the BUILT module (the same helper
-// the FIFO tests use: `npm run build` runs before `vitest`, like CI). The
-// raw-value case needs no child and asserts in-process. Pattern:
+// The default sink writes to the process's real stderr, so the library
+// print case runs in a child process importing the BUILT module (the same
+// helper the FIFO tests use: `npm run build` runs before `vitest`, like
+// CI). The CLI case runs the built CLI in a child too, with a capturing
+// stderr: the escaped warning must arrive there and the child's process
+// stderr must carry no `warning:` line at all. The raw-value case needs no
+// child and asserts in-process. Pattern:
 // tests/cli/apply/apply-warning-escape.test.ts.
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -97,12 +102,14 @@ describe("the retention default warn escapes control characters in what it print
     expect(seen[0]).not.toContain("\\u000A");
   });
 
-  it("harness apply --target through the CLI prints the pruner's default warning escaped", async () => {
+  it("harness apply --target through the CLI escapes the pruner's warning on its injected stderr and never writes the process stderr", async () => {
     // The target (and so its backups and gate snapshots) sits in a
     // directory whose name carries the payload. The first apply installs
     // the target; then six backups and the unreadable snapshot are seeded,
     // and the second apply writes the seventh backup and prunes, which
-    // warns about the snapshot.
+    // warns about the snapshot. The child injects a capturing stderr: the
+    // pruner's line must arrive there, escaped by the CLI's print, and the
+    // child's process stderr must stay free of any `warning:` line.
     const dir = path.join(tmpHome, EVIL);
     const target = path.join(dir, "settings.json");
     fs.mkdirSync(dir, { recursive: true });
@@ -111,8 +118,9 @@ describe("the retention default warn escapes control characters in what it print
     const childApply = (): ReturnType<typeof runChild> =>
       runChild(
         `import(${JSON.stringify(distUrl("cli/index.js"))}).then((m) => {` +
-          `m.run({ argv: JSON.parse(process.argv[1]), stdout: () => {}, stderr: () => {} })` +
-          `.then((code) => console.log(JSON.stringify({ code })));});`,
+          `const captured = [];` +
+          `m.run({ argv: JSON.parse(process.argv[1]), stdout: () => {}, stderr: (s) => captured.push(s) })` +
+          `.then((code) => console.log(JSON.stringify({ code, stderr: captured.join("") })));});`,
         [JSON.stringify(argvFor())],
       );
     const first = childApply();
@@ -123,7 +131,9 @@ describe("the retention default warn escapes control characters in what it print
     fs.writeFileSync(target, '{"hand": 2}\n');
     const second = childApply();
     expectBounded(second);
-    expect((second.value as { code: number }).code).toBe(0);
-    assertEscapedWarningLine(second.stderr);
+    const done = second.value as { code: number; stderr: string };
+    expect(done.code).toBe(0);
+    assertEscapedWarningLine(done.stderr);
+    expect(second.stderr).not.toContain("warning:");
   });
 });

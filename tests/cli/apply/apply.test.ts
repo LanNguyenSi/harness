@@ -745,7 +745,7 @@ describe("apply — asset-content drift detection (Phase 3 #6)", () => {
     expect(r.lockDrift[0]?.reason).toBe("missing");
   });
 
-  it("emits the canonical ROADMAP-spec stderr line on the CLI rendering path", async () => {
+  it("emits the canonical asset-drift stderr line on the CLI rendering path", async () => {
     const hookFile = path.join(tmpHome, "git-preflight.sh");
     fs.writeFileSync(hookFile, "v1\n");
     writeManifest({

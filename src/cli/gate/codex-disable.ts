@@ -61,6 +61,8 @@ export type CodexGateDisableResult =
       neutralised: CodexDisabledUnit[];
       /** A spent live snapshot this disable retired before starting a fresh one. */
       retired: CodexRetiredSnapshot | null;
+      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      warnings: string[];
     };
 
 export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateDisableResult {
@@ -160,6 +162,9 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
   // joins it, which is only possible when the config is exactly what the
   // snapshot left behind, since its pre-disable sha must stay the one state a
   // restore rebuilds.
+  // Raw retention lines the retire's prune reports (`../retention.ts`), for
+  // the result; the CLI caller prints them through its own io.
+  const warnings: string[] = [];
   let live = readLiveCodexSnapshots(requestedPath, (m) => new GateDisableError(m), namedPath).own[0];
   let retired: CodexRetiredSnapshot | null = null;
   if (live !== undefined) {
@@ -172,7 +177,13 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     ).retire;
     if (spent !== null) {
       const done = "nothing was written: the live gate snapshot is spent (enable would only retire it), but ";
-      const to = retireCodexSnapshot(live.path, spent.why, (m) => new GateDisableError(m), done);
+      const to = retireCodexSnapshot(
+        live.path,
+        spent.why,
+        (m) => new GateDisableError(m),
+        (m) => warnings.push(m),
+        done,
+      );
       retired = { from: live.path, to, ...spent };
       live = undefined;
     } else if (sha256Hex(text) !== live.snapshot.configAfterSha256) {
@@ -260,5 +271,6 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     snapshotPath: snapPath,
     neutralised,
     retired,
+    warnings,
   };
 }

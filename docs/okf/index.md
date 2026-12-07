@@ -19,7 +19,9 @@ citation into a source file carries an anchor
 history. Do not list `CHANGELOG.md` under a doc's `sources:`, since every
 CHANGELOG edit anywhere in the repo would re-stale the doc; cite a
 release inline with a `CHANGELOG.md:#0.24.0`-style heading-section
-citation instead.
+citation instead. The intro paragraph above and this Maintenance section
+are prose on purpose, not entries, so the check's two
+`reserved-files-structure` warnings on this file are expected and stay.
 
 ## Modules
 

@@ -220,11 +220,15 @@ export interface CodexRetiredSnapshot {
  * failed rename surfaces as `makeError`: `context` (what the call has done so
  * far) and the move-aside step. `keep` lists files the caller wrote in this
  * operation (its backup): retention never removes them, whatever their
- * stamp's age. */
+ * stamp's age. `warn` receives one raw line per retention problem found
+ * after the rename: the caller's own sink (the CLI prints it through its io,
+ * a library caller may collect or drop it); `../retention.ts` keeps its
+ * default sink only for its own direct callers. */
 export function retireCodexSnapshot(
   snapPath: string,
   why: CodexSnapshotRetirement,
   makeError: (message: string) => Error,
+  warn: (message: string) => void,
   context = "",
   keep: readonly string[] = [],
 ): string {
@@ -237,7 +241,7 @@ export function retireCodexSnapshot(
         "directory by hand so it is never applied again, then run the command again.",
     );
   }
-  pruneAfterRetire(to, keep);
+  pruneAfterRetire(to, keep, warn);
   return to;
 }
 
@@ -246,15 +250,16 @@ export function retireCodexSnapshot(
  * the newest few retired Codex snapshots in its directory, and the newest few
  * `<config>.bak.<stamp>` and `<config>.harness-backup-<stamp>` backups of the
  * config it was taken for. The file just retired and every path in `keep`
- * stay. Best effort: never throws, the retire has already happened.
+ * stay. Best effort: never throws, the retire has already happened. `warn` is
+ * the caller's sink for the lines `../retention.ts` reports.
  */
-function pruneAfterRetire(retired: string, keep: readonly string[]): void {
+function pruneAfterRetire(retired: string, keep: readonly string[], warn: (message: string) => void): void {
   const dir = path.dirname(retired);
-  pruneRetiredSnapshots(dir, CODEX_SNAPSHOT_BASENAME_PREFIX, { exclude: [retired] });
+  pruneRetiredSnapshots(dir, CODEX_SNAPSHOT_BASENAME_PREFIX, { exclude: [retired], warn });
   const target = snapshotTargetName(retired);
   if (target === null) return;
-  pruneDatedBackups(path.join(dir, target), "bak", { exclude: keep });
-  pruneDatedBackups(path.join(dir, target), "harness-backup", { exclude: keep });
+  pruneDatedBackups(path.join(dir, target), "bak", { exclude: keep, warn });
+  pruneDatedBackups(path.join(dir, target), "harness-backup", { exclude: keep, warn });
 }
 
 /** The ways out of a live snapshot that no gate command can apply. */

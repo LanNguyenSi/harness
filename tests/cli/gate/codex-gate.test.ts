@@ -2536,11 +2536,13 @@ describe("codex gate disable and enable cycles: retention", () => {
     const retiredDay = (day: number): string =>
       path.join(dir(), `${CODEX_SNAPSHOT_BASENAME_PREFIX}2026-02-${String(day).padStart(2, "0")}T10-00-00.000Z.restored.json`);
     const failing = (m: string): Error => new Error(m);
+    // Sink for the prune's report lines: these tests count and check files, not lines.
+    const quiet = (): void => {};
     beforeEach(() => fs.mkdirSync(dir(), { recursive: true }));
 
     it("keeps the snapshot it just retired when its stamp is the oldest", () => {
       for (let d = 10; d <= 16; d++) fs.writeFileSync(retiredDay(d), "{}");
-      const to = retireCodexSnapshot(liveSnapshot(1), "restored", failing);
+      const to = retireCodexSnapshot(liveSnapshot(1), "restored", failing, quiet);
       expect(fs.existsSync(to)).toBe(true);
       expect(names().filter((f) => f.endsWith(".restored.json"))).toHaveLength(6);
     });
@@ -2552,7 +2554,7 @@ describe("codex gate disable and enable cycles: retention", () => {
         fs.writeFileSync(bak(d), "x");
         fs.writeFileSync(inst(d), "x");
       }
-      retireCodexSnapshot(liveSnapshot(1), "restored", failing, "", [bak(1), inst(1)]);
+      retireCodexSnapshot(liveSnapshot(1), "restored", failing, quiet, "", [bak(1), inst(1)]);
       expect(fs.existsSync(bak(1))).toBe(true);
       expect(fs.existsSync(inst(1))).toBe(true);
       expect(fs.existsSync(bak(2))).toBe(false);
@@ -2569,7 +2571,7 @@ describe("codex gate disable and enable cycles: retention", () => {
           fs.writeFileSync(`${base}.harness-backup-2026-01-0${d}T10-00-00-000Z`, "x");
         }
       }
-      retireCodexSnapshot(liveSnapshot(1, "custom.toml"), "restored", failing);
+      retireCodexSnapshot(liveSnapshot(1, "custom.toml"), "restored", failing, quiet);
       const count = (prefix: string, marker: string): number => names().filter((f) => f.startsWith(prefix) && f.includes(marker)).length;
       expect(count("custom.toml.", ".bak.")).toBe(5);
       expect(count("custom.toml.", ".harness-backup-")).toBe(5);

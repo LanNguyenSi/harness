@@ -63,8 +63,14 @@ import { existingFileMode } from "./install-codex-config.js";
  * path or dangling link: the write creates the file). A backup write
  * that fails throws naming the backup path - the caller must run this
  * before touching anything, so a throw leaves the apply unwritten.
+ * `warn` is the caller's sink for the retention problems the prune reports
+ * (see `../retention.ts`): the apply pushes them into its own `warnings`.
  */
-export function backupTargetBeforeOverwrite(targetPath: string, now: Date): string | undefined {
+export function backupTargetBeforeOverwrite(
+  targetPath: string,
+  now: Date,
+  warn: (message: string) => void,
+): string | undefined {
   let current: Buffer;
   try {
     current = fs.readFileSync(targetPath);
@@ -98,7 +104,8 @@ export function backupTargetBeforeOverwrite(targetPath: string, now: Date): stri
     throw new HarnessExitError(`harness apply: cannot write the target backup ${escapeControlCharsForDisplay(dest)} (${escapeControlCharsForDisplay((err as Error).message)}); ${escapeControlCharsForDisplay(targetPath)} was not written`, EX_FAIL);
   }
   // The copy is on disk: keep the newest few backups of this target and
-  // remove the older ones (`../retention.ts`). Best effort, never throws.
-  pruneDatedBackups(targetPath, "bak", { exclude: [dest] });
+  // remove the older ones (`../retention.ts`). Best effort, never throws;
+  // what it reports goes to the caller's `warn` sink, never to the process.
+  pruneDatedBackups(targetPath, "bak", { exclude: [dest], warn });
   return dest;
 }

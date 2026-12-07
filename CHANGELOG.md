@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A retention prune warning no longer writes straight to the process stderr on any CLI path. `retireSnapshot`, `supersedeSnapshot`, `retireCodexSnapshot` and `backupTargetBeforeOverwrite` now take a required `warn` sink and pass it to every `pruneRetiredSnapshots`/`pruneDatedBackups` call; `gateEnable`, `gateDisable`, `codexGateEnable` and `codexGateDisable` return the collected lines in a new `warnings` field of their result, which `harness gate disable` / `gate enable` (both runtimes) print through their own injected stderr with the usual control-character escaping, and `harness apply --target` and the Codex install's retire push them into apply's `warnings` (printed in the same form and carried in `--json`); the default sink of `src/cli/retention.ts` stays for direct library callers. Pinned by `tests/cli/gate/retention-warning-cli-io.test.ts`, `tests/cli/apply/retention-warning-cli-io.test.ts` and `tests/cli/retention-warning-escape.test.ts`.
+
 ## [2.1.0] - 2026-12-06
 
 ### Fixed

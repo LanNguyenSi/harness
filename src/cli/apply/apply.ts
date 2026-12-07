@@ -1265,7 +1265,9 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   // all already known; nothing the backup needs is computed below.
   let targetBackupPath: string | undefined;
   if (targetPath && targetContent !== undefined && targetChanged) {
-    targetBackupPath = backupTargetBeforeOverwrite(targetPath, opts.now ?? new Date());
+    // The prune's problems join `warnings` (printed through the CLI's io,
+    // and carried in `--json`), never the process stderr directly.
+    targetBackupPath = backupTargetBeforeOverwrite(targetPath, opts.now ?? new Date(), (m) => warnings.push(m));
   }
 
   // Only write generated files if anything in harness.generated/ actually
