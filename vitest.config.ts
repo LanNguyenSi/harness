@@ -94,14 +94,32 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      // The four register files below hold the commander wiring that used to
-      // live in src/cli/index.ts (itself excluded above), moved there
-      // verbatim by the CLI split; excluding exactly them keeps the gate
-      // measuring what it measured before the move. Register files that
-      // existed before the move (register-operator-lifecycle.ts) stay
-      // measured.
+      // Every exclusion here names a file with no logic to measure:
+      // - src/index.ts, src/cli/apply/index.ts, src/cli/pack/index.ts,
+      //   src/overrides/index.ts and src/policy-packs/index.ts are pure
+      //   re-export barrels (zero non-export lines; the modules they
+      //   re-export are all measured).
+      // - src/cli/index.ts is the commander wiring of the CLI entrypoint,
+      //   excluded on purpose.
+      // - src/**/types.ts holds type-only declarations (no runtime code).
+      // - src/cli/main.ts is the binary bootstrap: an env flag, one run()
+      //   call, stdio drain and exit.
+      // - The four register files hold the commander wiring that used to
+      //   live in src/cli/index.ts, moved there verbatim by the CLI split;
+      //   excluding exactly them keeps the gate measuring what it measured
+      //   before the move. Register files that existed before the move
+      //   (register-operator-lifecycle.ts) stay measured.
+      // Logic-bearing index.ts files (uninstall, doctor, migrate-home,
+      // adopt, add, diff, init, remove, validate, schema) are NOT excluded:
+      // they carry real verbs and the gate measures them, and a future
+      // logic file named index.ts is measured automatically.
       exclude: [
-        "src/**/index.ts",
+        "src/index.ts",
+        "src/cli/index.ts",
+        "src/cli/apply/index.ts",
+        "src/cli/pack/index.ts",
+        "src/overrides/index.ts",
+        "src/policy-packs/index.ts",
         "src/**/types.ts",
         "src/cli/main.ts",
         "src/cli/register-inspect-group.ts",
