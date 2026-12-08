@@ -141,12 +141,12 @@ describe("every verb: an invalid $HARNESS_HOME exits 64 with a message that name
   });
 
   it("the received value is escaped: one stderr line, no raw control character", async () => {
-    process.env[HARNESS_HOME_ENV] = "rel\u001b[31m\nfake‮";
+    process.env[HARNESS_HOME_ENV] = "rel\u001b[31m\nfake\u202e";
     const out = await exec(["describe"]);
     expect(out.code).toBe(64);
     expect(out.stderr).toContain('got "rel\\u001B[31m\\u000Afake\\u202E"');
     expect(out.stderr.trimEnd().split("\n")).toHaveLength(1);
-    expect(out.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f‪-‮]/);
+    expect(out.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
   });
 
   it("an empty value counts as unset: the verb runs and fails on the missing manifest (66), not on the variable", async () => {
@@ -233,10 +233,10 @@ describe("branch-protection hook: an invalid $HARNESS_HOME refuses on the failsa
   });
 
   it("a control character in the value reaches neither the envelope, the diagnostic nor stderr raw", async () => {
-    process.env[HARNESS_HOME_ENV] = "rel\u001b[31m\u0007‮";
+    process.env[HARNESS_HOME_ENV] = "rel\u001b[31m\u0007\u202e";
     const run = await runHook();
     expect(run.blocked).toBe(true);
-    expect(run.stdout + run.diagnostic + run.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f‪-‮]/);
+    expect(run.stdout + run.diagnostic + run.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
     expect(run.diagnostic).toContain('got "rel\\u001B[31m\\u0007\\u202E"');
   });
 });
@@ -327,13 +327,13 @@ describe("harness doctor: the resolved state root and the tier that picked it", 
     const home = path.join(tmp, "explicit");
     writeManifest(home);
     const report = await doctor({ ...base, homeDir: home, homeOverride: home });
-    const evil = { ...report, stateRoot: { path: "/s\u001b[31m\nfake‮", source: "env" as const } };
+    const evil = { ...report, stateRoot: { path: "/s\u001b[31m\nfake\u202e", source: "env" as const } };
     const text = format(evil);
     const lines = stateRootLine(text);
     expect(lines).toEqual(["  state root: /s\\u001B[31m\\u000Afake\\u202E (source: env)"]);
     expect(text.split("\n").some((l) => l.startsWith("fake"))).toBe(false);
-    expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f‪-‮]/);
+    expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
     const json = JSON.stringify(evil, null, 2);
-    expect(JSON.parse(json).stateRoot.path).toBe("/s\u001b[31m\nfake‮");
+    expect(JSON.parse(json).stateRoot.path).toBe("/s\u001b[31m\nfake\u202e");
   });
 });
