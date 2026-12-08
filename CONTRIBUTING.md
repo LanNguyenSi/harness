@@ -28,10 +28,12 @@ Thanks for your interest. harness is a declarative control plane for agent harne
    `check:memory-frontmatter-contract`; see `.github/workflows/ci.yml`.
 
    `check:boundaries` and `check:duplication` are architecture fitness
-   functions CI enforces: layering is schema → policies → runtime →
-   policy-packs → cli (grandfathered shared-util edges are listed in the
-   config), and the duplication pin fails when `src/` grows a new clone —
-   extract instead, or raise the pin with a justification in the same PR.
+   functions CI enforces: layering is schema → runtime → policy-packs →
+   cli (`src/policies` was removed and `.dependency-cruiser.cjs` keeps a
+   guard against its return; grandfathered shared-util edges are listed
+   in the config), and the duplication pin fails when `src/` grows a new
+   clone — extract instead, or raise the pin with a justification in the
+   same PR.
 
    `check:changelog-coverage` enforces that every commit since the last
    tag is cited in the `## [Unreleased]` section (or, on a release-prep

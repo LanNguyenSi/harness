@@ -7,8 +7,9 @@
 > discussion below and the files it names for that half
 > (`src/schema/session-start-preflight.ts`,
 > `src/cli/doctor/session-start-preflight-setup-version.ts`) describe code
-> that no longer exists; line anchors into surviving files are as of the
-> original decision. The `docs/CLI.md` VERSION CAVEAT bullet and the
+> that no longer exists; line anchors into surviving files are re-anchored
+> to the current tree, the `## Update (task db44ab46)` chapter's included.
+> The `docs/CLI.md` VERSION CAVEAT bullet and the
 > `session-start-preflight.ts` VERSION CAVEAT comment were removed with
 > the setup half, so the Consequences items naming them are historical.
 > The git-preflight hook and `GIT_PREFLIGHT_HOOK_MIN_VERSION` were removed
@@ -44,10 +45,11 @@ of that task named three residuals:
 2. **Double report by design.** A freshly generated manifest with
    `setup: true`, probed against a preflight below the shared floor,
    fires BOTH the generic `hooks[]` `min_version` walk
-   (`checkHookVersion`, `src/cli/doctor/index.ts:481-520#"message: `v${token} ≥ ${hook.min_version}` };"`)
+   (`checkHookVersion`, `src/cli/doctor/index.ts:408-447#"message: `v${token} ≥ ${hook.min_version}` };"`)
    and the setup-specific check
    (`checkSessionStartPreflightSetupVersion`,
-   `src/cli/doctor/session-start-preflight-setup-version.ts:145-182#"return undefined;"`).
+   `src/cli/doctor/session-start-preflight-setup-version.ts`, a file
+   removed in task f3f15290, commit `ac0d4aa8`).
    Documented here: see `## Prerelease handling` and `## Update (task
    db44ab46)` below, not a bug, but worth naming as a design cost of one
    constant feeding two independently fired findings.
@@ -181,20 +183,26 @@ cost of this task's narrow scope (see Who pays above), not a bug. Task
 on every `min_version` check in this codebase, not only `hooks[]`:
 
 - `tools.cli[]` in `harness doctor`
-  (`checkCli`, `src/cli/doctor/index.ts:276#"const parsed = parseProbedVersion(stdout);"`).
+  (`checkCli`, `src/cli/doctor/index.ts:203#"const parsed = parseProbedVersion(stdout);"`).
 - `tools.mcp[]` in `harness doctor`
-  (`checkMcpVersions`, `src/cli/doctor/index.ts:350#"const parsed = parseProbedVersion(stdout);"`).
+  (`checkMcpVersions`, `src/cli/doctor/index.ts:277#"const parsed = parseProbedVersion(stdout);"`).
 - `tools.cli[]` in programmatic validate calls supplying `versionProbe`
-  (`src/cli/validate/checks.ts:173#"const parsed = parseProbedVersion(stdout);"`),
+  (`src/cli/validate/checks.ts:131#"const parsed = parseProbedVersion(stdout);"`),
   a separate implementation of the same `tools.cli[]` contract; the
   shipped CLI does not supply a probe or execute manifest version commands.
 - `memory.router`'s version floor
   (`src/probes/memory.ts:276#"const parsed = parseProbedVersion(stdout);"`).
-- Policy-pack-level floors
-  (`src/policy-packs/version-check.ts:104#"const parsed = parseProbedVersion(stdout);"`).
+- Policy-pack-level floors: **superseded, no probe exists any more**
+  (task f3f15290 era): a policy-pack floor is not probed, so no probed
+  version is ever read `below_floor` on this surface and the extension
+  above does not apply to it. `checkPolicyPackVersions` emits a
+  `no_probe_registered` gap for every enabled builtin pack declaring
+  `min_version`
+  (`src/policy-packs/version-check.ts:35-47#"kind: \"no_probe_registered\","`,
+  counted as a warning), which is what the floor produces today.
 
-Who pays: operators running a release candidate of any of these five
-tools now see a below-floor diagnostic until the release ships, and the
+Who pays: operators running a release candidate of a probed tool
+now see a below-floor diagnostic until the release ships, and the
 severity differs by surface. `tools.cli[]` in `harness doctor`
 (`checkCli`) and `tools.cli[]` in validate calls supplying a probe both push
 `severity`/`status: "error"`, so an RC there is a hard failure: it is
@@ -203,9 +211,12 @@ merely surfaced as a warning. `tools.mcp[]` in `harness doctor`
 (`checkMcpVersions`) and `memory.router`'s version probe both push
 `status: "warn"`, counted into `warningCount`, matching what
 `git-preflight` and `session_start_preflight.setup` already did. The
-policy-pack-level floor pushes a `below_floor` gap counted into
-`harness doctor`'s `warningCount`
-(`src/cli/doctor/index.ts:1094#"warningCount += report.policyPacks.versionGaps.length;"`),
+policy-pack-level floor is not probed (see the superseded bullet
+above): `checkPolicyPackVersions` reports every enabled builtin pack
+declaring `min_version` as a `no_probe_registered` gap (never a
+`below_floor` one, so an RC changes nothing on this surface), counted
+into `harness doctor`'s `warningCount`
+(`src/cli/doctor/index.ts:703#"warningCount += report.policyPacks.versionGaps.length;"`),
 the same footing as `tools.mcp[]` and `memory.router`, not a hard
 failure. This is correct under semver precedence (an RC is not the
 release), not a regression, but it means the two `tools.cli[]` checks
