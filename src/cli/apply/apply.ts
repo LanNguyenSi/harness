@@ -106,7 +106,7 @@ export interface ApplyOptions {
    * shells) refuses instead of prompting.
    */
   yes?: boolean;
-  /** Receives the target backup's retention problems as they happen, so a caller that prints them keeps them when a later write throws; `warnings` carries the same raw lines. */
+  /** Receives the target backup's and the Codex install's retention problems as they happen, so a caller that prints them keeps them when a later write throws; `warnings` and `codexConfigInstall.snapshotWarnings` carry the same raw lines. */
   onWarning?: (message: string) => void;
   /**
    * Test seam: overrides the
@@ -1324,6 +1324,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   if (codexInstallPlan && codexInstallPlan.changed) {
     codexInstallResult = writeCodexConfigInstall(codexInstallPlan, {
       ...(opts.now !== undefined ? { now: opts.now } : {}),
+      ...(opts.onWarning !== undefined ? { onWarning: opts.onWarning } : {}),
     });
   } else if (codexInstallPlan) {
     codexInstallResult = { ...codexInstallPlan, written: false };
