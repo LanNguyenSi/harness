@@ -4,6 +4,7 @@
 
 ## 2026-12-08
 
+- 2026-12-08T07:37:05Z, Re-stamped gate-kill-switch, manifest-validation-scope and codex-adapter-parity-gaps after their stale line anchors were moved onto the lines their anchor text names (gate-kill-switch and manifest-validation-scope) and the `docs/CLI.md` `init --interactive` line was corrected to what the wizard writes (codex-adapter-parity-gaps cites `docs/CLI.md`); every moved citation was re-read at HEAD, no claim changed.
 - 2026-12-08T06:30:07Z, Re-stamped codex-adapter-parity-gaps after `HARNESS_HOME` must be absolute (`src/cli/doctor/index.ts` and `format.ts` print the resolved state root, `docs/CLI.md` env row): the doctor section name, the fail-closed list for a manifest that does not load (an invalid `HARNESS_HOME` is one more such failure) and the hook failsafe claim were re-verified against the change; no claim or citation changed.
 
 ## 2026-12-07
