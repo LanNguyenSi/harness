@@ -2409,7 +2409,7 @@ function findSnapshotsOfConfig(plan: CodexConfigInstallPlan): { matched: string[
  */
 export function writeCodexConfigInstall(
   planned: CodexConfigInstallPlan,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; onWarning?: (message: string) => void } = {},
 ): CodexConfigInstallResult {
   if (!planned.changed) return { ...planned, written: false };
   fs.mkdirSync(path.dirname(planned.configPath), { recursive: true });
@@ -2446,12 +2446,19 @@ export function writeCodexConfigInstall(
     result = { ...plan, backupPath, written: true };
   }
   const superseded: string[] = [];
-  const warnings = snapshots.unreadable.map(
-    (p) =>
+  const warnings: string[] = [];
+  // Every line also reaches `opts.onWarning` at once: a later write that throws loses `snapshotWarnings`.
+  const warn = (m: string): void => {
+    warnings.push(m);
+    opts.onWarning?.(m);
+  };
+  for (const p of snapshots.unreadable) {
+    warn(
       `the Codex gate snapshot ${p} cannot be read, so the install could not tell whether it belongs to ` +
-      `this config; \`harness gate enable --runtime codex${codexConfigFlag(plan.namedConfigPath ?? null)}\` will refuse on it ` +
-      "until you move it out of this directory.",
-  );
+        `this config; \`harness gate enable --runtime codex${codexConfigFlag(plan.namedConfigPath ?? null)}\` will refuse on it ` +
+        "until you move it out of this directory.",
+    );
+  }
   for (const snapPath of snapshots.matched) {
     try {
       superseded.push(
@@ -2461,13 +2468,13 @@ export function writeCodexConfigInstall(
           (m) => new Error(m),
           // The retire's prune reports into the same warnings the caller
           // prints through its io (and `--json` carries).
-          (m) => warnings.push(m),
+          warn,
           "the config was installed, but ",
           result.backupPath !== undefined ? [result.backupPath] : [],
         ),
       );
     } catch (err) {
-      warnings.push((err as Error).message);
+      warn((err as Error).message);
     }
   }
   if (superseded.length > 0) result.supersededSnapshots = superseded;
@@ -2476,7 +2483,7 @@ export function writeCodexConfigInstall(
   if (result.backupPath !== undefined) {
     pruneDatedBackups(plan.linkPath ?? plan.configPath, "harness-backup", {
       exclude: [result.backupPath],
-      warn: (m) => warnings.push(m),
+      warn,
     });
   }
   if (warnings.length > 0) {

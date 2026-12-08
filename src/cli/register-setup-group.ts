@@ -497,21 +497,24 @@ export function registerSetupGroup(
         // other refusal does, instead of only the plain-text message
         // `run()`'s top-level catch would otherwise print.
         let result: Awaited<ReturnType<typeof apply>>;
-        // The target backup's retention lines are printed as they happen, so
-        // a later write failure still shows them; the final loop below skips
-        // each line printed here once (the result and `--json` keep them all).
+        // Retention lines (the target backup's, the Codex install's) are printed
+        // as they happen, so a later write failure still shows them; the final
+        // loops below skip each line printed here once (the result and `--json`
+        // keep them all). `--json` prints no prose warnings on success (its
+        // `warnings` array carries them), so it buffers the lines and flushes
+        // them to stderr only when the apply throws.
         const printedEarly: string[] = [];
+        const jsonBuffered: string[] = [];
         try {
           result = await apply({
-            // `--json` prints no prose warnings: its `warnings` array carries them.
-            ...(options.json
-              ? {}
-              : {
-                  onWarning: (w: string) => {
-                    printedEarly.push(w);
-                    stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
-                  },
-                }),
+            onWarning: (w: string) => {
+              if (options.json) {
+                jsonBuffered.push(w);
+                return;
+              }
+              printedEarly.push(w);
+              stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
+            },
             ...(options.config !== undefined ? { configPath: options.config } : {}),
             ...(options.project !== undefined ? { project: options.project } : {}),
             ...(options.dryRun ? { dryRun: true } : {}),
@@ -528,6 +531,7 @@ export function registerSetupGroup(
               : {}),
           });
         } catch (err) {
+          for (const w of jsonBuffered) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
           if (err instanceof CodexInstallRefusalError && options.json) {
             stdout(
               `${JSON.stringify(
@@ -716,15 +720,13 @@ export function registerSetupGroup(
         // line nor write terminal escapes to the operator's terminal.
         // `result.warnings` itself stays raw (the `--json` path above
         // prints it through JSON's own escaping).
-        for (const w of result.warnings) {
+        // One multiset for both lists: a line printed early is skipped once.
+        for (const w of [...result.warnings, ...(result.codexConfigInstall?.snapshotWarnings ?? [])]) {
           const early = printedEarly.indexOf(w);
           if (early >= 0) {
             printedEarly.splice(early, 1);
             continue;
           }
-          stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
-        }
-        for (const w of result.codexConfigInstall?.snapshotWarnings ?? []) {
           stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
         }
         for (const h of result.restartHints) {
