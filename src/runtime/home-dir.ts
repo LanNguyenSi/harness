@@ -10,7 +10,9 @@
 //
 // Resolution precedence:
 //   1. Explicit `homeDir` parameter (test injection, `--home` flag).
-//   2. `$HARNESS_HOME` env var (pin without flag).
+//   2. `$HARNESS_HOME` env var (pin without flag). An empty value counts
+//      as unset; a relative value or one starting with `~` is refused
+//      (`HarnessHomeEnvError`), see `readHarnessHomeEnv`.
 //   3. `~/.harness/` if it exists on disk.
 //   4. `~/.claude/` if the legacy `harness.generated/` directory or
 //      `harness.yaml` manifest exists there (legacy fallback with
@@ -34,10 +36,50 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { escapeControlCharsForDisplay } from "../io/display-text.js";
 
 export const HARNESS_HOME_DIRNAME = ".harness";
 export const LEGACY_HARNESS_HOME_DIRNAME = ".claude";
 export const HARNESS_HOME_ENV = "HARNESS_HOME";
+
+/**
+ * `$HARNESS_HOME` is set to a value that is not an absolute path: a relative
+ * path (the CLI and the blocking hook run in different working directories,
+ * so each would resolve it against its own) or one starting with `~` (only a
+ * shell expands it, and an inherited environment value is never expanded
+ * here). The CLI maps it to exit 64 (`src/cli/index.ts`); this module stays
+ * below the CLI layer, so it only defines the error. The message already
+ * carries the received value with control characters escaped.
+ */
+export class HarnessHomeEnvError extends Error {
+  constructor(public readonly received: string) {
+    const shown = escapeControlCharsForDisplay(received);
+    const why = received.startsWith("~")
+      ? `a leading "~" is not expanded in an environment value (only the shell expands it, in an assignment it parses)`
+      : `a relative path would resolve against the working directory of each process, and the CLI and the blocking hook run in different ones`;
+    super(
+      `${HARNESS_HOME_ENV} must be an absolute path, got "${shown}": ${why}. Set ${HARNESS_HOME_ENV} to an absolute path or unset it.`,
+    );
+    this.name = "HarnessHomeEnvError";
+  }
+}
+
+/**
+ * The validated `$HARNESS_HOME`: the value unchanged when it is an absolute
+ * path, `null` when the variable is unset or empty (an empty value counts as
+ * unset). A value starting with `~` or any other non-absolute value throws
+ * {@link HarnessHomeEnvError}.
+ */
+export function readHarnessHomeEnv(): string | null {
+  const envValue = process.env[HARNESS_HOME_ENV];
+  if (typeof envValue !== "string" || envValue.length === 0) return null;
+  // A value starting with "~" is never absolute, so one test covers it; the
+  // error only words the two refusals differently.
+  if (!path.isAbsolute(envValue)) {
+    throw new HarnessHomeEnvError(envValue);
+  }
+  return envValue;
+}
 
 /**
  * Per-process flag for the deprecation warning. Resolvers re-enter many
@@ -83,8 +125,8 @@ export function resolveHomeDir(opts: ResolveHomeDirOptions = {}): HomeDirResolut
     return { path: opts.homeDir, source: "explicit" };
   }
 
-  const envValue = process.env[HARNESS_HOME_ENV];
-  if (typeof envValue === "string" && envValue.length > 0) {
+  const envValue = readHarnessHomeEnv();
+  if (envValue !== null) {
     return { path: envValue, source: "env" };
   }
 

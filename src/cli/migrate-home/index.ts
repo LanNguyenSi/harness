@@ -96,8 +96,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   HARNESS_HOME_DIRNAME,
-  HARNESS_HOME_ENV,
   LEGACY_HARNESS_HOME_DIRNAME,
+  readHarnessHomeEnv,
 } from "../../runtime/home-dir.js";
 import { isValidProjectName, sanitizeProjectForDisplay } from "../../io/project-name.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
@@ -425,9 +425,10 @@ export function migrateHome(opts: MigrateHomeOptions = {}): MigrateHomeResult {
   // An empty value counts as unset, the way the loader treats it; the
   // comparison resolves both sides so a trailing slash on an otherwise
   // equal value is not read as a different root.
-  const envValue = process.env[HARNESS_HOME_ENV];
-  const envHome =
-    typeof envValue === "string" && envValue.length > 0 ? path.resolve(envValue) : null;
+  // `readHarnessHomeEnv` refuses a relative value or a leading `~` (the CLI
+  // maps it to exit 64) before anything is planned.
+  const envValue = readHarnessHomeEnv();
+  const envHome = envValue !== null ? path.resolve(envValue) : null;
   const envHomeElsewhere = envHome !== null && envHome !== path.resolve(newPath);
   const stateRoot = envHomeElsewhere ? envHome : newPath;
   if (envHomeElsewhere) {
