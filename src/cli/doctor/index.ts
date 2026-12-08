@@ -34,6 +34,7 @@ import type { Runtime } from "../../policy-packs/runtime.js";
 import { selectRuntime, type RuntimeSelection } from "../apply/apply.js";
 import { lastApplyPath, readLastApply } from "../../io/last-apply.js";
 import { loadManifest, type LoaderOptions } from "../loader.js";
+import { resolveHomeDir } from "../../runtime/home-dir.js";
 import {
   countCodexDiagnostics,
   findOnPath,
@@ -930,6 +931,13 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
 
   const partial: Omit<DoctorReport, "errorCount" | "warningCount"> = {
     manifestPath: resolved.base,
+    // The same resolution the load above went through (the loader's
+    // `defaultHome` passes only the explicit `homeDir`), so the tier named
+    // here is the one that picked the root the manifest was read from. A
+    // legacy fallback's one-shot warning has already fired by now.
+    stateRoot: resolveHomeDir({
+      ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),
+    }),
     manifestVersion: manifest.version,
     project: opts.project ?? null,
     shallow: !!opts.shallow,

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { Command } from "commander";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
+import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
 // Production version probe for `harness doctor`: synchronous --version
 // invocation with a 5s timeout. Tests inject their own probe; the CLI
@@ -151,6 +152,15 @@ export async function run(opts: RunOptions = {}): Promise<number> {
       // whose site escaped the value is not escaped twice.
       if (err.exitCode !== 0 && err.message) stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
       return err.exitCode;
+    }
+    // An unusable `$HARNESS_HOME` (relative, or a leading `~`) is the
+    // operator's input, not a harness bug: exit 64 with the error's own
+    // message, which already names the variable and carries the received value
+    // escaped. Every verb resolves the state root through the shared resolver
+    // (src/runtime/home-dir.ts), so this one mapping covers all of them.
+    if (err instanceof HarnessHomeEnvError) {
+      stderr(`${escapeControlCharsPerLineForDisplay(err.message)}\n`);
+      return EX_USAGE;
     }
     // The unexpected-error branch (exit 70): two file-driven errors reach this
     // point unescaped. A ManifestParseError the caller did not wrap (adopt's

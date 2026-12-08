@@ -60,6 +60,9 @@ function formatManifestSection(report: DoctorReport): string[] {
   // count and any soft warnings.
   const out: string[] = ["", "Manifest"];
   out.push(
+    `  state root: ${escapeControlCharsForDisplay(report.stateRoot.path)} (source: ${report.stateRoot.source})`,
+  );
+  out.push(
     `  ✓ ${report.manifest.topLevelKeysPresent} top-level keys present, all required present`,
   );
   for (const w of report.manifest.warnings) {

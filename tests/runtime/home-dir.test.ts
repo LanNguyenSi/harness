@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   HARNESS_HOME_DIRNAME,
   HARNESS_HOME_ENV,
+  HarnessHomeEnvError,
   LEGACY_HARNESS_HOME_DIRNAME,
   _resetLegacyWarningForTests,
+  readHarnessHomeEnv,
   resolveHomeDir,
 } from "../../src/runtime/home-dir.js";
 
@@ -148,5 +150,126 @@ describe("resolveHomeDir — precedence", () => {
     const result = resolveHomeDir({ userHome: tmp });
     expect(result.path).toBe(envHome);
     expect(result.source).toBe("env");
+  });
+});
+
+// $HARNESS_HOME must be an absolute path. A relative value resolves against
+// the working directory of whichever process reads it (the CLI and the
+// blocking hook run in different ones), and a leading "~" is only expanded by
+// a shell in an assignment it parses, never in an inherited environment
+// value. Both are refused with an error naming the variable and the received
+// value (escaped); an empty value counts as unset.
+describe("resolveHomeDir — $HARNESS_HOME must be an absolute path", () => {
+  function messageOf(value: string): string {
+    process.env[HARNESS_HOME_ENV] = value;
+    try {
+      resolveHomeDir({ userHome: tmp });
+    } catch (err) {
+      expect(err).toBeInstanceOf(HarnessHomeEnvError);
+      expect((err as HarnessHomeEnvError).received).toBe(value);
+      return (err as Error).message;
+    }
+    throw new Error(`resolveHomeDir accepted ${JSON.stringify(value)}`);
+  }
+
+  it.each(["state", "./state", "../x", "state/sub", " /padded"])(
+    "refuses the relative value %j and says an absolute path is required",
+    (value) => {
+      const msg = messageOf(value);
+      expect(msg).toContain(HARNESS_HOME_ENV);
+      expect(msg).toContain(`got "${value}"`);
+      expect(msg).toContain("must be an absolute path");
+      expect(msg).toContain("relative path");
+      expect(msg).not.toContain("leading");
+    },
+  );
+
+  it.each(["~", "~/x", "~user/x"])("refuses the value %j that starts with ~ and names the missing expansion", (value) => {
+    const msg = messageOf(value);
+    expect(msg).toContain(HARNESS_HOME_ENV);
+    expect(msg).toContain(`got "${value}"`);
+    expect(msg).toContain("must be an absolute path");
+    expect(msg).toContain('a leading "~" is not expanded');
+    expect(msg).not.toContain("relative path");
+  });
+
+  it("escapes control characters of the received value in the message", () => {
+    const msg = messageOf("rel\u001b[31m\nfake\u202e");
+    expect(msg).toContain('got "rel\\u001B[31m\\u000Afake\\u202E"');
+    expect(msg).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/);
+  });
+
+  it("escapes control characters when the value starts with ~ as well", () => {
+    const msg = messageOf("~\u0007x");
+    expect(msg).toContain('got "~\\u0007x"');
+    expect(msg).not.toContain("\u0007");
+  });
+
+  it("the empty string counts as unset: the next tier decides", () => {
+    process.env[HARNESS_HOME_ENV] = "";
+    const result = resolveHomeDir({ userHome: tmp });
+    expect(result).toEqual({ path: path.join(tmp, HARNESS_HOME_DIRNAME), source: "default-new" });
+    expect(readHarnessHomeEnv()).toBeNull();
+  });
+
+  it("an absolute value is returned exactly as written (no normalisation)", () => {
+    for (const value of ["/state", "/state/", "/a/../b", "/a//b/./c"]) {
+      process.env[HARNESS_HOME_ENV] = value;
+      expect(resolveHomeDir({ userHome: tmp })).toEqual({ path: value, source: "env" });
+      expect(readHarnessHomeEnv()).toBe(value);
+    }
+  });
+
+  // Precedence: an explicit homeDir wins over the env value and never
+  // validates it; only when it is absent is the env value read, and only
+  // there does an invalid one throw.
+  describe("which input wins", () => {
+    const explicit = (): string => path.join(tmp, "explicit");
+
+    it("explicit homeDir only: the explicit path", () => {
+      expect(resolveHomeDir({ homeDir: explicit(), userHome: tmp })).toEqual({
+        path: explicit(),
+        source: "explicit",
+      });
+    });
+
+    it("valid env only: the env path", () => {
+      process.env[HARNESS_HOME_ENV] = path.join(tmp, "from-env");
+      expect(resolveHomeDir({ userHome: tmp })).toEqual({ path: path.join(tmp, "from-env"), source: "env" });
+    });
+
+    it("explicit homeDir and a valid env value: the explicit path wins", () => {
+      process.env[HARNESS_HOME_ENV] = path.join(tmp, "from-env");
+      expect(resolveHomeDir({ homeDir: explicit(), userHome: tmp }).source).toBe("explicit");
+    });
+
+    it("explicit homeDir and an invalid env value: the explicit path wins and the env value is not validated", () => {
+      process.env[HARNESS_HOME_ENV] = "relative/state";
+      expect(resolveHomeDir({ homeDir: explicit(), userHome: tmp })).toEqual({
+        path: explicit(),
+        source: "explicit",
+      });
+    });
+
+    it("an empty explicit homeDir counts as unset, so an invalid env value throws", () => {
+      process.env[HARNESS_HOME_ENV] = "relative/state";
+      expect(() => resolveHomeDir({ homeDir: "", userHome: tmp })).toThrow(HarnessHomeEnvError);
+    });
+
+    it("invalid env value only: throws", () => {
+      process.env[HARNESS_HOME_ENV] = "relative/state";
+      expect(() => resolveHomeDir({ userHome: tmp })).toThrow(HarnessHomeEnvError);
+    });
+
+    it("empty env value only: the filesystem tiers decide", () => {
+      process.env[HARNESS_HOME_ENV] = "";
+      fs.mkdirSync(path.join(tmp, HARNESS_HOME_DIRNAME), { recursive: true });
+      expect(resolveHomeDir({ userHome: tmp }).source).toBe("new");
+    });
+
+    it("absent env value only: the filesystem tiers decide", () => {
+      delete process.env[HARNESS_HOME_ENV];
+      expect(resolveHomeDir({ userHome: tmp }).source).toBe("default-new");
+    });
   });
 });

@@ -6,6 +6,7 @@ import type { CodexTargetReport } from "./codex.js";
 import type { OpencodeTargetReport } from "./opencode.js";
 import type { NpmBinReport } from "./npm-bin-path.js";
 import type { HookLivenessSection } from "./hook-liveness.js";
+import type { HomeDirResolution } from "../../runtime/home-dir.js";
 
 /**
  * Phase 6 #6 follow-up — doctor target identifier. Distinct from
@@ -218,6 +219,13 @@ export interface GroundingSection {
 
 export interface DoctorReport {
   manifestPath: string;
+  /**
+   * The harness state root every verb resolved (src/runtime/home-dir.ts) and
+   * the precedence tier that picked it: `explicit` (`--home`), `env`
+   * (`$HARNESS_HOME`), `new` (`~/.harness/`), `legacy` (`~/.claude/`) or
+   * `default-new` (`~/.harness/`, created on first use). Always present.
+   */
+  stateRoot: HomeDirResolution;
   manifestVersion: number;
   project: string | null;
   shallow: boolean;
