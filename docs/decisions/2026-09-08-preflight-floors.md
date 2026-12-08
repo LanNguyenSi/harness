@@ -45,7 +45,7 @@ of that task named three residuals:
 2. **Double report by design.** A freshly generated manifest with
    `setup: true`, probed against a preflight below the shared floor,
    fires BOTH the generic `hooks[]` `min_version` walk
-   (`checkHookVersion`, `src/cli/doctor/index.ts:407-446#"message: `v${token} ≥ ${hook.min_version}` };"`)
+   (`checkHookVersion`, `src/cli/doctor/index.ts:408-447#"message: `v${token} ≥ ${hook.min_version}` };"`)
    and the setup-specific check
    (`checkSessionStartPreflightSetupVersion`,
    `src/cli/doctor/session-start-preflight-setup-version.ts`, a file
@@ -183,9 +183,9 @@ cost of this task's narrow scope (see Who pays above), not a bug. Task
 on every `min_version` check in this codebase, not only `hooks[]`:
 
 - `tools.cli[]` in `harness doctor`
-  (`checkCli`, `src/cli/doctor/index.ts:202#"const parsed = parseProbedVersion(stdout);"`).
+  (`checkCli`, `src/cli/doctor/index.ts:203#"const parsed = parseProbedVersion(stdout);"`).
 - `tools.mcp[]` in `harness doctor`
-  (`checkMcpVersions`, `src/cli/doctor/index.ts:276#"const parsed = parseProbedVersion(stdout);"`).
+  (`checkMcpVersions`, `src/cli/doctor/index.ts:277#"const parsed = parseProbedVersion(stdout);"`).
 - `tools.cli[]` in programmatic validate calls supplying `versionProbe`
   (`src/cli/validate/checks.ts:131#"const parsed = parseProbedVersion(stdout);"`),
   a separate implementation of the same `tools.cli[]` contract; the
@@ -216,7 +216,7 @@ above): `checkPolicyPackVersions` reports every enabled builtin pack
 declaring `min_version` as a `no_probe_registered` gap (never a
 `below_floor` one, so an RC changes nothing on this surface), counted
 into `harness doctor`'s `warningCount`
-(`src/cli/doctor/index.ts:702#"warningCount += report.policyPacks.versionGaps.length;"`),
+(`src/cli/doctor/index.ts:703#"warningCount += report.policyPacks.versionGaps.length;"`),
 the same footing as `tools.mcp[]` and `memory.router`, not a hard
 failure. This is correct under semver precedence (an RC is not the
 release), not a regression, but it means the two `tools.cli[]` checks
