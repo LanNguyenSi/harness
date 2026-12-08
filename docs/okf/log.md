@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-08
+
+- 2026-12-08T06:30:07Z, Re-stamped codex-adapter-parity-gaps after `HARNESS_HOME` must be absolute (`src/cli/doctor/index.ts` and `format.ts` print the resolved state root, `docs/CLI.md` env row): the doctor section name, the fail-closed list for a manifest that does not load (an invalid `HARNESS_HOME` is one more such failure) and the hook failsafe claim were re-verified against the change; no claim or citation changed.
+
 ## 2026-12-07
 
 - 2026-12-07T12:40:26Z, gate-kill-switch: seven citations whose anchor names a function signature now cite that signature as a single line instead of a range of the code before it; claims unchanged.
