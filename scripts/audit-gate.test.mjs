@@ -10,7 +10,9 @@
 // vulnerabilities map, so there is nothing to capture and no fixtures
 // directory: the base report is built inline below, in npm's own report shape
 // (auditReportVersion 2 plus the metadata tally the gate cross-checks). Its
-// one advisory (package fixture-pkg, id below) is a fixture value, not a
+// field set (effects, nodes, fixAvailable, string entries in via) follows the
+// captured report of the upstream copy's root fixture. Its one advisory
+// (package fixture-pkg, id below) is a fixture value, not a
 // claim about a real advisory: the gate matches ids as strings and never
 // contacts a registry. The variants below (extra advisory, expired entry,
 // error bodies) are derived from that shape. Dates are computed from today
@@ -35,13 +37,26 @@ function day(offset) {
   return d.toISOString().slice(0, 10);
 }
 
-// One HIGH advisory, in the shape npm's own `--json` report gives it. The
+// One HIGH advisory behind a two-package chain, in the shape npm's own
+// `--json` report gives it: the direct package names the advisory's package as
+// a string in `via`, the advisory object sits on the second package. The
 // metadata tally matches the map (high + critical == gating packages in the
 // map), which is what the gate's cross-check requires.
 function rootReport() {
+  const fixAvailable = { name: 'fixture-parent', version: '2.0.0', isSemVerMajor: true };
   return {
     auditReportVersion: 2,
     vulnerabilities: {
+      'fixture-parent': {
+        name: 'fixture-parent',
+        severity: 'high',
+        isDirect: true,
+        via: ['fixture-pkg'],
+        effects: [],
+        range: '>=1.0.0',
+        nodes: ['node_modules/fixture-parent'],
+        fixAvailable,
+      },
       'fixture-pkg': {
         name: 'fixture-pkg',
         severity: 'high',
@@ -59,15 +74,15 @@ function rootReport() {
             range: '<=1.0.0',
           },
         ],
-        effects: [],
+        effects: ['fixture-parent'],
         range: '<=1.0.0',
         nodes: ['node_modules/fixture-pkg'],
-        fixAvailable: false,
+        fixAvailable,
       },
     },
     metadata: {
-      vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 },
-      dependencies: { prod: 0, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 1 },
+      vulnerabilities: { info: 0, low: 0, moderate: 0, high: 2, critical: 0, total: 2 },
+      dependencies: { prod: 0, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 2 },
     },
   };
 }
@@ -164,6 +179,52 @@ for (const name of FIXTURES) {
 }
 
 const BASE = FIXTURES[0];
+
+// A second package the chain walks into, with its own advisory object.
+function addChainMember(report, name, via) {
+  const copy = structuredClone(report);
+  copy.vulnerabilities[name] = {
+    name,
+    severity: 'high',
+    isDirect: false,
+    via,
+    effects: ['fixture-parent'],
+    range: '*',
+    nodes: [`node_modules/${name}`],
+    fixAvailable: false,
+  };
+  copy.vulnerabilities['fixture-parent'].via.push(name);
+  return withTally(copy);
+}
+
+test('chain holding a second, unlisted high advisory -> exit 1 although the first is allowlisted', () => {
+  const report = addChainMember(loadFixture(BASE), 'second-pkg', [
+    {
+      source: 2,
+      name: 'second-pkg',
+      dependency: 'second-pkg',
+      title: 'synthetic advisory',
+      url: `https://github.com/advisories/${OTHER}`,
+      severity: 'high',
+      range: '*',
+    },
+  ]);
+  const r = run({ report, status: 1, allowlistText: allowlist(day(30)) });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /FINDINGS/);
+  assert.match(r.out, /fixture-parent/);
+  assert.doesNotMatch(r.out, /CLEAN/);
+});
+
+test('chain naming a package the report does not contain -> exit 1, not excepted', () => {
+  const report = loadFixture(BASE);
+  report.vulnerabilities['fixture-parent'].via.push('absent-pkg');
+  const r = run({ report, status: 1, allowlistText: allowlist(day(30)) });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /FINDINGS/);
+  assert.match(r.out, /unresolvable:absent-pkg/);
+  assert.doesNotMatch(r.out, /CLEAN/);
+});
 
 test('expired allowlist entry -> exit 1 even though the advisory is still allowlisted', () => {
   const r = run({ report: loadFixture(BASE), status: 1, allowlistText: allowlist(day(-1)) });
