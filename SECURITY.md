@@ -6,6 +6,10 @@ Active development is on `master`. Only the latest published release on npm is s
 
 harness gates agent tool calls. Vulnerabilities are treated as serious, above all: a bypass of the branch-protection hook (an edit on a protected branch that the hook should have refused), misuse of the `harness gate disable` / `enable` kill switch (restoring or removing hook state that belongs to another file), tampering with the integrity of the generated `settings.json` or the harness-managed block of `~/.codex/config.toml`, and manifest loading that accepts or acts on more than the operator declared (schema-injection in YAML config).
 
+## Dependency Advisories
+
+`.github/workflows/audit.yml` runs `npm audit` on every pull request and every push to `master`, and a HIGH or CRITICAL advisory in the installed tree (dev dependencies included) fails that gate while moderate and low are reported only; a registry that does not answer is reported as an outage, never as a clean run. An advisory with no upstream fix can only be excepted through `.github/audit-allowlist.json`, which records the exact GHSA id, a reason and a `reviewBy` date. Such an entry stops passing the gate the day after its `reviewBy` and may look at most 90 days ahead, so an exception cannot be parked without a commit that says why.
+
 ## Reporting a Vulnerability
 
 Please **do not** open a public GitHub issue for security reports.
