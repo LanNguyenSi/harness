@@ -1,9 +1,10 @@
 # Read by .github/workflows/workflow-guard.yml (slop-detector `workflow-slop`
 # pack). The npm audit gate in audit.yml classifies its own result and has two
 # `set +e` windows, a form the pack does not model. The digest registers that
-# one reviewed script: any change to its statements turns the guard red until
-# the new text is reviewed and the new digest (printed by the finding) is
-# entered here.
+# one reviewed `run:` block: any change to its statements turns the guard red
+# until the new text is reviewed and the new digest (printed by the finding)
+# is entered here. It covers neither the step's `env:` nor
+# scripts/audit-gate.mjs.
 packs:
   workflow-slop: true
 
