@@ -27,6 +27,14 @@ Thanks for your interest. harness is a declarative control plane for agent harne
    `check:release-notes-size`, `test:cov` and
    `check:memory-frontmatter-contract`; see `.github/workflows/ci.yml`.
 
+   Dependency advisories are gated by a workflow of their own,
+   `.github/workflows/audit.yml` (on `pull_request` and pushes to `master`,
+   deliberately not from `ci.yml`, which `publish-npm.yml` reuses; see
+   `SECURITY.md`). Its classifier `scripts/audit-gate.mjs` is dependency-free
+   and self-tests with `node --test scripts/audit-gate.test.mjs` - run that
+   locally after touching it; the workflow runs the same command before it
+   trusts the classifier.
+
    `check:boundaries` and `check:duplication` are architecture fitness
    functions CI enforces: layering is schema → runtime → policy-packs →
    cli (`src/policies` was removed and `.dependency-cruiser.cjs` keeps a

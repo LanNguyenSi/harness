@@ -1,0 +1,186 @@
+name: Audit
+
+# npm-audit regression gate. Deliberately a SEPARATE workflow: ci.yml is
+# reused by publish-npm.yml via workflow_call (and publish-npm.yml is what
+# cuts the release), so it must stay decoupled from newly published
+# external advisories - a fresh advisory must not turn a tag release red
+# with zero code change. Pattern precedent: the audit.yml of the
+# agent-tasks repo, whose scripts/audit-gate.mjs is vendored here
+# unchanged (only provenance and repo-specific comments differ); keep the
+# copies in sync.
+#
+# Threshold: HIGH and CRITICAL advisories fail the gate step; moderate
+# and low are report-only (first step, never red). npm audit covers the
+# full tree INCLUDING devDependencies, so a red run here can be a
+# dev-tool advisory rather than a runtime regression - read the audit
+# report before reaching for version bumps.
+#
+# harness is a single-package repository with ONE root package-lock.json,
+# so a single root audit covers the whole tree. npm audit reads
+# package-lock.json directly; no npm ci, zero added install time. Nothing
+# else in CI reports advisories: every install in ci.yml runs with
+# --no-audit, so this workflow is the only place an advisory surfaces.
+#
+# If a HIGH/CRITICAL has no upstream fix, resolution is an operator
+# decision (documented override or allowlist), never a silent threshold
+# bump in this file.
+#
+# Gate step outcomes (observed upstream: the registry's advisories/bulk
+# endpoint stopped answering for hours; npm's own client applies no
+# timeout to that call and just hangs). The gate step below has four
+# distinct outcomes, never conflated. It captures `npm audit
+# --audit-level=high --json` and hands the output to scripts/audit-gate.mjs
+# (dependency-free, self-test in scripts/audit-gate.test.mjs), which decides:
+#   - exit 0, CLEAN: the endpoint answered, no HIGH or CRITICAL advisory
+#     remains after the allowlist below. An advisory covered by an
+#     allowlist entry counts as clean; the entries used are printed.
+#   - exit 1, FINDINGS: the endpoint answered and returned a HIGH or
+#     CRITICAL advisory that no allowlist entry covers (listed per
+#     package), or an allowlist entry's reviewBy date is before today
+#     (UTC), even when the advisory is gone. A real report always wins
+#     over outage-like text elsewhere in the log, so a real finding can
+#     never be misread as an outage.
+#   - exit 2, OUTAGE: no audit report, but an outage marker is present
+#     (registry error text, a DNS/connection failure, or the local
+#     timeout below firing). This is NOT an advisory finding; do
+#     not silence it with `|| true`, the fix is to retry the job later
+#     once the endpoint is back.
+#   - exit 3, UNCLASSIFIED: npm audit failed but the output is neither a
+#     report nor an outage marker (for example a missing lockfile, or a
+#     wrong working-directory), or the allowlist file is unreadable or
+#     malformed; or the report is inconsistent (its metadata HIGH plus
+#     CRITICAL tally disagrees with, or is missing against, its
+#     vulnerabilities map); or the classifier exited 0 without printing the
+#     `npm audit gate: CLEAN` line (checked by the step itself). Treated as
+#     a real failure, not silenced; read the log.
+# The report step below is bounded the same way (a step timeout plus an
+# internal `timeout`) so a hanging endpoint cannot eat the job's
+# timeout-minutes budget before this gate step, which does the actual
+# classification, ever gets to run.
+#
+# Allowlist (.github/audit-allowlist.json): the only way to except an
+# advisory that has no upstream fix. Each entry is { id, reason, reviewBy }
+# with an exact GHSA id (matched against the advisory url in npm's JSON,
+# never by severity or package name) and a YYYY-MM-DD review date; the
+# entry stops passing the gate the day after reviewBy, so a renewal needs
+# a commit with a recorded reason. reviewBy may lie at most 90 days after
+# today (UTC); a later date makes the allowlist malformed (exit 3, naming
+# the file and the id), so no exception can be parked for long. A package
+# counts as excepted only when every HIGH/CRITICAL advisory in its
+# dependency chain is allowlisted.
+# An entry that matches nothing in the tree only warns.
+# The gate step runs without a `shell:` key, so GitHub Actions executes it
+# as `bash -e {0}`; the step sets pipefail itself and guards the npm call
+# with set +e/-e.
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a commit SHA, exactly as in ci.yml: a tag ref
+      # would let an upstream retag change what runs in this job.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          # Same node as ci.yml and publish-npm.yml; matches
+          # package.json engines.node (>=22). No `cache: npm`: this job
+          # installs nothing, npm audit reads package-lock.json.
+          node-version: 22
+      - name: npm audit (full report, non-blocking)
+        # Bounded (step timeout plus an internal `timeout`) so a hanging
+        # endpoint cannot consume the job's timeout-minutes budget
+        # before the gate step below, which does the actual
+        # classification, gets a chance to run; still non-blocking via
+        # `|| true` either way.
+        timeout-minutes: 2
+        run: |
+          # npm's output (stdout and stderr) is registry-influenced text.
+          # It is printed between ::stop-commands:: and its resume line,
+          # keyed by a per-run random token, so text in it cannot act as a
+          # workflow command. The token is generated here, never taken from
+          # event data. `|| true` keeps the step non-blocking.
+          TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          # A failed od would leave an empty token, which the runner rejects
+          # without stopping commands: refuse to print npm output then.
+          if [ "${#TOKEN}" -ne 32 ]; then
+            echo "npm audit report: could not generate a stop-commands token" >&2
+            exit 1
+          fi
+          echo "::stop-commands::$TOKEN"
+          timeout 60s npm audit --no-fund 2>&1 || true
+          # Leading newline: npm output without a trailing newline must not
+          # swallow the resume line.
+          printf '\n::%s::\n' "$TOKEN"
+      - name: audit gate self-test
+        # Dependency-free (node:test, no npm ci); runs the classifier
+        # against the report shape its fixtures describe (built in the
+        # test file: this repo's own audit report holds no advisory)
+        # before the gate step relies on it.
+        run: node --test scripts/audit-gate.test.mjs
+      - name: npm audit gate (high/critical fail)
+        # Per-step bound so a hanging endpoint cannot eat the whole job's
+        # timeout-minutes budget; kept well under it.
+        timeout-minutes: 5
+        env:
+          AUDIT_GATE_SCRIPT: ${{ github.workspace }}/scripts/audit-gate.mjs
+          AUDIT_ALLOWLIST: ${{ github.workspace }}/.github/audit-allowlist.json
+        run: |
+          set -o pipefail
+
+          # Bound on the audit call itself: npm's implicit HTTP client
+          # applies no timeout of its own to the advisories/bulk request
+          # (observed upstream: it hangs indefinitely against a black-holed
+          # endpoint, with zero output). This local bound lets the gate
+          # notice that case at all instead of running out the step budget.
+          AUDIT_TIMEOUT_SECS=60
+
+          OUT="$(mktemp)"
+          ERR="$(mktemp)"
+          trap 'rm -f "$OUT" "$ERR"' EXIT
+
+          # With no `shell:` key GitHub Actions runs `run:` steps as
+          # `bash -e {0}` (this step sets pipefail itself, above);
+          # without this guard, `set -e` would kill the script right at
+          # this command on any non-zero exit (findings, outage, or a
+          # timeout alike), before the classification below ever runs.
+          set +e
+          timeout "${AUDIT_TIMEOUT_SECS}s" npm audit --audit-level=high --no-fund --json >"$OUT" 2>"$ERR"
+          STATUS=$?
+          set -e
+
+          # npm's own diagnostics are printed by the classifier, sanitised
+          # like its own output (npm stderr is registry-influenced text and
+          # must not reach the log as a raw workflow command).
+
+          # The classifier's exit code (0 CLEAN, 1 FINDINGS, 2 OUTAGE,
+          # 3 UNCLASSIFIED) is the step's exit code. Its output is also kept
+          # so that exit 0 can be required to come with the CLEAN line: a
+          # missing script path exits 1 (MODULE_NOT_FOUND) on its own, but a
+          # path to a different existing file, or a `node --import` style
+          # invocation, exits 0 without classifying and must not pass. The
+          # status is captured inside a `set +e` guard so the pipe to tee
+          # cannot end the step early under -e.
+          GATE_LOG="$(mktemp)"
+          trap 'rm -f "$OUT" "$ERR" "$GATE_LOG"' EXIT
+          set +e
+          node "$AUDIT_GATE_SCRIPT" --allowlist "$AUDIT_ALLOWLIST" --status "$STATUS" --stdout "$OUT" --stderr "$ERR" | tee "$GATE_LOG"
+          GATE_STATUS="${PIPESTATUS[0]}"
+          set -e
+          if [ "$GATE_STATUS" -ne 0 ]; then
+            exit "$GATE_STATUS"
+          fi
+          if ! grep -q '^npm audit gate: CLEAN: ' "$GATE_LOG"; then
+            echo "::error::npm audit gate: the classifier exited 0 without printing the 'npm audit gate: CLEAN' line; treating as UNCLASSIFIED"
+            exit 3
+          fi
