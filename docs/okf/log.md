@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-18
+
+- 2026-12-18T05:51:58Z, Re-stamped codex-adapter-parity-gaps after `docs/CLI.md` rewrote the `harness diff` row (one of `--since <ref>` or `--since-apply` is required, bare `diff` exits 64, `apply --dry-run` is the preview): the doc's claims about `docs/CLI.md` concern apply's `--target` refusal with `--runtime codex` or `--runtime opencode` (exit 66), which still holds (`src/cli/apply/apply.ts`, checked against the built CLI); no claim or citation changed.
+
 ## 2026-12-08
 
 - 2026-12-08T08:44:18Z, Re-stamped gate-kill-switch and codex-adapter-parity-gaps after retention warnings survive a later throw (`src/cli/register-setup-group.ts` buffers `--json` warnings and flushes them in the catch; `src/cli/apply/install-codex-config.ts` routes all four warning sites of `writeCodexConfigInstall` through an optional `onWarning`; `src/cli/apply/apply.ts` forwards it). gate-kill-switch: the two citations into `install-codex-config.ts` moved onto the shifted lines (:2580, :2458) and the `snapshotWarnings` claim (apply prints the line on stderr and carries it in `--json`) still holds. codex-adapter-parity-gaps cites no edited line and makes no claim on warning routing; no claim changed.
