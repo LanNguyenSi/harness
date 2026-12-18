@@ -13,6 +13,25 @@ on:
         type: string
         default: ""
 
+# Read-only token for every job: the gates only read the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the superseded run of that pull
+# request. Nothing else is ever cancelled: a push to master runs to the end,
+# and so does the run publish-npm.yml reaches through `workflow_call` (the
+# gate in front of an npm publish). The group has its own `ci-` prefix and is
+# keyed by the pull request number, the called commit plus the caller's run id
+# (`inputs.ref`, `github.run_id`: two publish runs for one commit never share a
+# group, so neither can drop the other's pending run) or the pushed commit,
+# never by `github.workflow` or the caller's ref: in a called
+# workflow those are the caller's, and a group equal to one of the caller's
+# (`publish-npm-...`) would deadlock the run. Keying a push by its commit also
+# keeps a newer push from replacing a pending run of an older one.
+concurrency:
+  group: ci-${{ inputs.ref != '' && format('ref-{0}-{1}', inputs.ref, github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('sha-{0}', github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && inputs.ref == '' }}
+
 jobs:
   ci:
     runs-on: ubuntu-latest
