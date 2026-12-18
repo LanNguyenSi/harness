@@ -18,8 +18,10 @@ name: Audit
 # harness is a single-package repository with ONE root package-lock.json,
 # so a single root audit covers the whole tree. npm audit reads
 # package-lock.json directly; no npm ci, zero added install time. Nothing
-# else in CI reports advisories: every install in ci.yml runs with
-# --no-audit, so this workflow is the only place an advisory surfaces.
+# else in CI gates on advisories: every install in ci.yml runs with
+# --no-audit, so this workflow is the only gate. publish-npm.yml prints an
+# advisory report for the commit it publishes, which never fails a run's
+# publish.
 #
 # If a HIGH/CRITICAL has no upstream fix, resolution is an operator
 # decision (documented override or allowlist), never a silent threshold

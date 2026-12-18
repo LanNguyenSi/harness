@@ -228,8 +228,10 @@ describe("publish-npm.yml", () => {
         ).toBeUndefined();
       }
       // the audit's own status is captured, never left to -e; no exit at all
-      expect(reportRun).toMatch(/npm audit [^\n]*\|\| status=\$\?/);
-      expect(reportRun).not.toMatch(/\bexit\s+[1-9]/);
+      expect(reportRun).toContain(
+        "report=$(timeout 60s npm audit --audit-level=high --no-fund 2>&1) || status=$?",
+      );
+      expect(reportRun).not.toMatch(/\bexit\b/);
     });
 
     it("prints the registry-influenced report between stop-commands and its resume line", () => {
@@ -240,6 +242,16 @@ describe("publish-npm.yml", () => {
       expect(body).toBeGreaterThan(stop);
       expect(resume).toBeGreaterThan(body);
       expect(reportRun).toMatch(/\[ "\$\{#TOKEN\}" -ne 32 \]/);
+      // ${report} is used in exactly two lines: the indented summary line
+      // and the fenced printf. Anywhere else it would reach the log unfenced.
+      const uses = reportRun
+        .split("\n")
+        .filter((l) => l.includes("${report}"))
+        .map((l) => l.trim());
+      expect(uses).toEqual([
+        "printf '%s\\n' \"${report}\" | sed 's/^/    /'",
+        "printf '%s\\n' \"${report}\"",
+      ]);
     });
   });
 
@@ -578,13 +590,14 @@ describe("ci.yml permissions and concurrency", () => {
 
   it("uses its own `ci-` group prefix, keyed by pull request, called ref or commit", () => {
     const group = wf.concurrency?.group ?? "";
-    expect(group).toMatch(/^ci-\$\{\{ /);
+    // the whole expression: which key wins, and that a called run is
+    // unique per caller run (two publishes for one commit never share it)
+    expect(group).toBe(
+      "ci-${{ inputs.ref != '' && format('ref-{0}-{1}', inputs.ref, github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('sha-{0}', github.sha) }}",
+    );
     for (const other of ["publish-npm", "release"]) {
       expect(group).not.toContain(other);
     }
-    expect(group).toContain("inputs.ref");
-    expect(group).toContain("github.event.pull_request.number");
-    expect(group).toContain("github.sha");
     // the caller's names are not ours: a group built from them could equal one of the caller's
     expect(group).not.toContain("github.workflow");
     expect(group).not.toContain("github.ref_name");
