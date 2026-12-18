@@ -289,14 +289,14 @@ Layers merge as raw YAML and the merged document is parsed once, so every layer 
 
 ## 9. CLI surface
 
-Single binary, `harness`. The manifest verbs take `--config <path>`, and the inspect verbs also take `--project <name>` and `--json`; `gate`, `uninstall` and `migrate-home` act on runtime files and the state root (`--settings`, a `--config` naming `config.toml` on the Codex runtime) rather than on the manifest.
+Single binary, `harness`. The manifest verbs take `--config <path>`, and the inspect verbs also take `--project <name>` and `--json`; `gate`, `uninstall` and `migrate-home` act on runtime files and the state root rather than on the manifest, and each takes its own flags. `gate disable` takes `--matcher <pattern>`, `--settings <path>`, `--config <path>` (a `config.toml` on the Codex runtime) and `--runtime claude|codex` (default `claude`); `gate enable` takes `--settings <path>`, `--config <path>`, `--runtime claude|codex` and `--force` (`src/cli/register-gate-group.ts`). `uninstall` takes `--apply`, `--restore-from <path>`, `--home <path>`, `--state <path>`, `--settings <path>` and `--codex-config <path>` (`src/cli/uninstall/register.ts`). `migrate-home` takes `--apply` only, with no path flag: it moves the legacy `~/.claude/` items into `~/.harness/`, and when `$HARNESS_HOME` is set to another absolute path harness reads its layers there, which the command names while leaving that root untouched (`readHarnessHomeEnv` / `HARNESS_HOME`, `src/runtime/home-dir.ts`; `src/cli/migrate-home/index.ts`).
 
 ```
 harness describe [--pillar grounding|tools|memory|hooks]   effective merged manifest
 harness validate [--strict] [--check-lock]                 lint manifest + referenced assets
 harness doctor [--shallow] [--target <runtime>]            health summary; exit 1 on errors
 harness list <mcp|cli|skills|memories|hooks> [--filter s]  flat listing per category
-harness diff [--since <ref>] [--since-apply] [--memory-detail]
+harness diff (--since <ref>|--since-apply) [--memory-detail]
 harness init [--template minimal|solo|team|full] [--force] [--probe] [--interactive]
 harness add mcp|cli|skill|hook <name> [options]            managed manifest edits
 harness remove <mcp|cli|skill|hook> <name>                 managed manifest edits
@@ -305,10 +305,14 @@ harness apply [options]                                    regenerate harness.ge
 harness export [--sanitize] [-o <file>]                    effective manifest as one file
 harness pack add|remove|reseed <name> / pack list          manage policy_packs[] entries
 harness pack hook branch-protection [--runtime codex]      the gate itself (runtime-invoked)
-harness gate disable [--matcher <pat>] [--runtime codex]   operator off switch
-harness gate enable [--runtime codex]                      restore from the snapshot
-harness uninstall [--apply] [--restore-from <path>]        reversible teardown
-harness migrate-home [--apply]                             ~/.claude -> ~/.harness
+harness gate disable [--matcher <pat>] [--settings <path>]  operator off switch
+                     [--config <path>] [--runtime claude|codex]
+harness gate enable [--settings <path>] [--config <path>]   restore from the snapshot
+                    [--runtime claude|codex] [--force]
+harness uninstall [--apply] [--restore-from <path>]         reversible teardown
+                  [--home <path>] [--state <path>]
+                  [--settings <path>] [--codex-config <path>]
+harness migrate-home [--apply]                              ~/.claude -> ~/.harness
 ```
 
 `apply` selects the adapter with `--runtime claude-code|codex|opencode` (default: the runtime stored by the previous apply, else claude-code): settings.json plus `--target` wiring for Claude Code, `harness.generated/codex/config.toml` plus a managed block in `~/.codex/config.toml` for `--install`, MCP-servers-only `opencode/opencode.json` for opencode (never auto-installed). `gate disable` removes hook groups whose matcher substring-matches `--matcher` from the live settings.json (or neutralises the managed Codex hook units in place), snapshots them, and prints the candidates when no matcher is given; `gate enable` restores from the live snapshot.
@@ -321,9 +325,9 @@ BSD `sysexits.h` where applicable, extended with `1` where a linter-style failur
 |---|---|---|
 | 0 | - | success |
 | 1 | - | a user-facing check failed: validate errors, doctor errors, apply drift refusal, gate refusals |
-| 64 | `EX_USAGE` | bad CLI arguments (unknown command or option, missing argument, impossible flag combination) |
+| 64 | `EX_USAGE` | bad CLI arguments: an unknown command or option, a missing argument, or a combination a verb rejects in its own argument check (`gate disable` and `gate enable` refuse a path flag that belongs to the other runtime; `harness diff` given neither `--since <ref>` nor `--since-apply`, or both). The incompatible flag combinations of `harness apply` answer 66, not this code |
 | 65 | `EX_DATAERR` | an input is in a form harness will not act on: `harness migrate-home` refuses when a top-level item is a symlink |
-| 66 | `EX_NOINPUT` | the manifest or an override layer is missing, unreadable, not valid YAML, or fails the schema parse (`validate` reports parse failures as error diagnostics with exit 1 instead) |
+| 66 | `EX_NOINPUT` | the manifest or an override layer is missing, unreadable, not valid YAML, or fails the schema parse (`validate` reports parse failures as error diagnostics with exit 1 instead). `harness apply` answers 66 for its own incompatible flag combinations, every one of them a `HarnessExitError(..., EX_NOINPUT)` in `src/cli/apply/apply.ts`: `--install` without `--runtime codex`, `--target` with `--runtime codex`, `--target` with `--runtime opencode`, `--merge` or `--force` without `--target`, and `--merge` together with `--force` |
 | 69 | `EX_UNAVAILABLE` | an external process harness spawned failed (e.g. `diff --since` git calls) |
 | 70 | `EX_SOFTWARE` | unexpected internal failure; an override layer whose list shape conflicts with the base (section 8) currently exits 70 too |
 
