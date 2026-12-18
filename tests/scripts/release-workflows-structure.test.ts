@@ -197,6 +197,66 @@ describe("publish-npm.yml", () => {
     },
   );
 
+  // The advisory report is for the person watching the release: a finding or
+  // a registry outage must never hold back or fail the publish.
+  describe("advisory npm audit report", () => {
+    const report = wf.jobs["audit-report"] as Job;
+    const reportRun =
+      report?.steps?.find((s) => s.run?.includes("npm audit"))?.run ?? "";
+
+    it("audits the commit the publish uses", () => {
+      expect(asList(report?.needs)).toEqual(["resolve"]);
+      const checkout = report?.steps?.find((s) =>
+        s.uses?.startsWith("actions/checkout@"),
+      );
+      expect(checkout?.with?.ref).toBe("${{ needs.resolve.outputs.sha }}");
+      expect(reportRun).toContain("npm audit --audit-level=high");
+      expect(reportRun).toContain("${GITHUB_STEP_SUMMARY}");
+    });
+
+    it("cannot gate the publish or the release: no job needs it, and it has no `if:`, `continue-on-error` or fatal exit", () => {
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        expect(asList(job.needs), `job ${name}`).not.toContain("audit-report");
+      }
+      expect(report?.if).toBeUndefined();
+      expect(report?.["continue-on-error"]).toBeUndefined();
+      for (const step of report?.steps ?? []) {
+        expect(step.if, `step ${step.name ?? step.uses}`).toBeUndefined();
+        expect(
+          step["continue-on-error"],
+          `step ${step.name ?? step.uses}`,
+        ).toBeUndefined();
+      }
+      // the audit's own status is captured, never left to -e; no exit at all
+      expect(reportRun).toContain(
+        "report=$(timeout 60s npm audit --audit-level=high --no-fund 2>&1) || status=$?",
+      );
+      expect(reportRun).not.toMatch(/\bexit\b/);
+    });
+
+    it("prints the registry-influenced report between stop-commands and its resume line", () => {
+      const stop = reportRun.indexOf('echo "::stop-commands::${TOKEN}"');
+      const body = reportRun.indexOf("printf '%s\\n' \"${report}\"", stop);
+      const resume = reportRun.indexOf("printf '\\n::%s::\\n' \"${TOKEN}\"");
+      expect(stop).toBeGreaterThan(-1);
+      expect(body).toBeGreaterThan(stop);
+      expect(resume).toBeGreaterThan(body);
+      expect(reportRun).toMatch(/\[ "\$\{#TOKEN\}" -ne 32 \]/);
+      // The report variable is read in exactly two lines: the indented
+      // summary line and the fenced printf. Any other read, in any spelling
+      // ($report, ${report}, ${report:-}, ${#report}), would reach the log
+      // unfenced. The assignment line is the only other mention.
+      const uses = reportRun
+        .split("\n")
+        .filter((l) => /\$\{?[#!]?report\b/.test(l))
+        .map((l) => l.trim());
+      expect(uses).toEqual([
+        "printf '%s\\n' \"${report}\" | sed 's/^/    /'",
+        "printf '%s\\n' \"${report}\"",
+      ]);
+    });
+  });
+
   it("verifies the checkout is the resolved commit before setup-node and the build", () => {
     const steps = publish.steps ?? [];
     const verifyAt = steps.findIndex(
@@ -512,5 +572,43 @@ describe.each(["publish-npm.yml", "release.yml"])("%s concurrency", (file) => {
     const wf = load(file);
     expect(wf.concurrency?.group).toBeTruthy();
     expect(wf.concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+});
+
+// ci.yml runs on pull requests, on master pushes and, through workflow_call,
+// as the gate of an npm publish: it must stay read-only, cancel only the
+// superseded run of a pull request, and never share a group with its callers.
+describe("ci.yml permissions and concurrency", () => {
+  const wf = load("ci.yml");
+
+  it("grants contents: read and nothing more, at workflow level and on every job", () => {
+    expect(wf.permissions).toEqual({ contents: "read" });
+    for (const [name, job] of Object.entries(wf.jobs)) {
+      if (job.permissions !== undefined) {
+        expect(job.permissions, `job ${name}`).toEqual({ contents: "read" });
+      }
+    }
+  });
+
+  it("uses its own `ci-` group prefix, keyed by pull request, called ref or commit", () => {
+    const group = wf.concurrency?.group ?? "";
+    // the whole expression: which key wins, and that a called run is
+    // unique per caller run (two publishes for one commit never share it)
+    expect(group).toBe(
+      "ci-${{ inputs.ref != '' && format('ref-{0}-{1}', inputs.ref, github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('sha-{0}', github.sha) }}",
+    );
+    for (const other of ["publish-npm", "release"]) {
+      expect(group).not.toContain(other);
+    }
+    // the caller's names are not ours: a group built from them could equal one of the caller's
+    expect(group).not.toContain("github.workflow");
+    expect(group).not.toContain("github.ref_name");
+    expect(group).not.toMatch(/github\.ref\b(?!_)/);
+  });
+
+  it("cancels in progress only for a pull request run that is not a called one", () => {
+    expect(wf.concurrency?.["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' && inputs.ref == '' }}",
+    );
   });
 });
