@@ -81,6 +81,62 @@ jobs:
     permissions:
       contents: read
 
+  audit-report:
+    name: npm audit report (advisory)
+    # Prints the advisories of the commit this run publishes, for the person
+    # watching the release. Advisory only: `publish` and `release` do not need
+    # this job, so an advisory, a registry outage or a failure here cannot
+    # hold back or fail the publish. The gate for advisories is audit.yml.
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: npm audit report (non-blocking)
+        # npm audit reads package-lock.json, no install needed.
+        timeout-minutes: 2
+        env:
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          # The report is registry-influenced text: it is printed between
+          # ::stop-commands:: and its resume line, keyed by a per-run random
+          # token, so text in it cannot act as a workflow command. The step
+          # never fails: without a token nothing is printed.
+          actual=$(git rev-parse HEAD)
+          status=0
+          report=$(timeout 60s npm audit --audit-level=high --no-fund 2>&1) || status=$?
+          case "${status}" in
+            0) outcome="no high or critical advisory" ;;
+            124) outcome="the audit timed out; no report" ;;
+            *) outcome="npm audit exited ${status}: a high or critical advisory, or a registry error" ;;
+          esac
+          echo "npm audit report for ${actual} (publishing ${EXPECTED_SHA}): ${outcome}"
+          {
+            echo "### npm audit report (advisory, does not gate the publish)"
+            echo
+            echo "Commit ${actual}: ${outcome}."
+            echo
+            # Indented code block: no fence in the report can end it.
+            printf '%s\n' "${report}" | sed 's/^/    /'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          if [ "${#TOKEN}" -ne 32 ]; then
+            echo "::notice::npm audit report not printed: could not generate a stop-commands token"
+          else
+            echo "::stop-commands::${TOKEN}"
+            printf '%s\n' "${report}"
+            printf '\n::%s::\n' "${TOKEN}"
+          fi
+
   publish:
     needs: [resolve, ci]
     runs-on: ubuntu-latest
