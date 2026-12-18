@@ -242,11 +242,13 @@ describe("publish-npm.yml", () => {
       expect(body).toBeGreaterThan(stop);
       expect(resume).toBeGreaterThan(body);
       expect(reportRun).toMatch(/\[ "\$\{#TOKEN\}" -ne 32 \]/);
-      // ${report} is used in exactly two lines: the indented summary line
-      // and the fenced printf. Anywhere else it would reach the log unfenced.
+      // The report variable is read in exactly two lines: the indented
+      // summary line and the fenced printf. Any other read, in any spelling
+      // ($report, ${report}, ${report:-}, ${#report}), would reach the log
+      // unfenced. The assignment line is the only other mention.
       const uses = reportRun
         .split("\n")
-        .filter((l) => l.includes("${report}"))
+        .filter((l) => /\$\{?[#!]?report\b/.test(l))
         .map((l) => l.trim());
       expect(uses).toEqual([
         "printf '%s\\n' \"${report}\" | sed 's/^/    /'",
