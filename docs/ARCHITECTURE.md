@@ -324,7 +324,7 @@ BSD `sysexits.h` where applicable, extended with `1` where a linter-style failur
 | Code | Symbol | Meaning |
 |---|---|---|
 | 0 | - | success |
-| 1 | - | a user-facing check failed: validate errors, doctor errors, apply drift refusal, gate refusals |
+| 1 | - | a user-facing check failed: validate errors, doctor errors, apply drift refusal, gate refusals; or the output of a verb could not be written to stdout (a full disk) |
 | 64 | `EX_USAGE` | bad CLI arguments: an unknown command or option, a missing argument, or a combination a verb rejects in its own argument check (`gate disable` and `gate enable` refuse a path flag that belongs to the other runtime; `harness diff` given neither `--since <ref>` nor `--since-apply`, or both). The incompatible flag combinations of `harness apply` answer 66, not this code |
 | 65 | `EX_DATAERR` | an input is in a form harness will not act on: `harness migrate-home` refuses when a top-level item is a symlink |
 | 66 | `EX_NOINPUT` | the manifest or an override layer is missing, unreadable, not valid YAML, or fails the schema parse (`validate` reports parse failures as error diagnostics with exit 1 instead). `harness apply` answers 66 for its own incompatible flag combinations, every one of them a `HarnessExitError(..., EX_NOINPUT)` in `src/cli/apply/apply.ts`: `--install` without `--runtime codex`, `--target` with `--runtime codex`, `--target` with `--runtime opencode`, `--merge` or `--force` without `--target`, and `--merge` together with `--force` |

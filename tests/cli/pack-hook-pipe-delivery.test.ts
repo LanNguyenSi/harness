@@ -573,6 +573,31 @@ describe("stdout that cannot be written", () => {
     TEST_TIMEOUT_MS,
   );
 
+  // Here run() warns on stderr about the manifest's old place, so both streams
+  // have failed before the drain: Node 22 then delivers the error of stdout
+  // only on the tick after it.
+  it(
+    "describe that also writes to stderr, both read-only: exit 1",
+    async () => {
+      const dir = tmpDir("harness-pipe-unwritable-both-");
+      fs.mkdirSync(path.join(dir, ".claude"));
+      fs.copyFileSync(packManifest(), path.join(dir, ".claude", "harness.yaml"));
+      const run = await runWithSlowReader({
+        args: ["describe"],
+        stdoutFd: fileFd(dir, "r"),
+        stderrFd: fileFd(dir, "r"),
+        // Unset, so that the old place under HOME is looked up.
+        extraEnv: { HARNESS_HOME: "" },
+        cwd: dir,
+        home: dir,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   it(
     "a read-only stderr is not reported: describe exits 0",
     async () => {
