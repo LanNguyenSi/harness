@@ -18,9 +18,15 @@
 // homeDir/configPath there or hoist this assignment above the import.
 process.env["HARNESS_ALLOW_REAL_GENERATED_DIR"] = "1";
 
-import { drainStdio } from "./drain-stdio.js";
+import { drainStdio, tolerateClosedStdio } from "./drain-stdio.js";
 import { EX_SOFTWARE } from "./exit-codes.js";
 import { run } from "./index.js";
+
+// A verb whose reader has gone (`harness --version | true`) keeps its own exit
+// code. The listeners go on before run(): Node 26.15 can emit the EPIPE of a
+// synchronous write before the callback below runs, so the listener that
+// drainStdio attaches there comes too late.
+tolerateClosedStdio();
 
 run().then(
   async (code) => {
@@ -30,7 +36,7 @@ run().then(
     process.exit(code);
   },
   async (err) => {
-    // Review finding F3 (task T-007): without this `.catch()`, an error
+    // Without this `.catch()`, an error
     // re-thrown past `run()`'s own top-level catch — today that is only
     // `HermeticSpawnViolationError` (see src/cli/index.ts's `run()` and
     // src/runtime/hermetic-spawn-guard.ts) — would surface as an unhandled

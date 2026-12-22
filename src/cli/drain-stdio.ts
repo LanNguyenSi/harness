@@ -43,11 +43,12 @@ const tolerated = new WeakSet<object>();
  * Put a no-op 'error' listener on each stream, once. A write to a pipe whose
  * reader has gone fails with EPIPE, and a stream with no listener turns that
  * event into an uncaught exception: the process exits 1, which a hook host
- * reads as allow. A hook calls this at its entry, before its first write, so
- * an error emitted while the hook is still awaiting (git, for example) cannot
- * change its exit code; drainStdio only covers errors emitted after the hook
- * has settled. The decision is already made by the time a write fails, so the
- * error carries nothing the caller could act on.
+ * reads as allow. The binary's entry point calls this before run(), and the
+ * branch-protection hook calls it at its own entry for the streams it was
+ * given, so an error emitted while a verb is still running (or awaiting git,
+ * for example) cannot change the exit code; the listener drainStdio attaches
+ * can come too late for that. The decision is already made by the time a
+ * write fails, so the error carries nothing the caller could act on.
  */
 export function tolerateClosedStdio(
   streams: readonly { on?(event: "error", listener: () => void): unknown }[] = [process.stdout, process.stderr],

@@ -492,6 +492,27 @@ describe("a closed reader and the exit code of a block", () => {
   }
 });
 
+// A verb that writes synchronously inside run() can have its EPIPE emitted
+// before the exit path attaches a listener (Node 26.15 does so for the entry
+// module), so the entry point needs its listeners before run().
+describe("a verb that writes after start-up keeps its exit code with that reader closed", () => {
+  it.each([
+    { name: "describe, stdout closed", args: () => ["describe", "--config", packManifest()], closeStdout: true, code: 0 },
+    { name: "an unknown verb, stderr closed", args: () => ["no-such-verb"], closeStderr: true, code: 64 },
+  ])(
+    "$name: exit $code",
+    async ({ args, closeStdout, closeStderr, code }) => {
+      const dir = tmpDir("harness-pipe-late-");
+      const run = await runWithSlowReader({ args: args(), closeStdout, closeStderr, cwd: dir, home: dir });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(code);
+      expect(run.stderr.toString("utf8")).not.toMatch(/EPIPE|Unhandled|node:events/);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 // The warning for a bad `config.ux` is written while run() is still awaiting
 // git. A closed reader's EPIPE is emitted then, before the exit path attaches
 // its listener, so without an earlier listener it is an uncaught exception
