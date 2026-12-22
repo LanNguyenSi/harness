@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import * as fs from "node:fs";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
+import { refuseEmptyCodexConfigPath } from "../register-gate-group.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { codexBlockWarning, codexRemovalStep, uninstall, UninstallError } from "./index.js";
 
@@ -42,6 +43,7 @@ export function registerUninstall(
       "Codex config to check (read-only) for the harness-managed hook block (default: ~/.codex/config.toml next to --home; uninstall never edits it)",
     )
     .action(async (options: { apply?: boolean; restoreFrom?: string; home?: string; state?: string; settings?: string; codexConfig?: string }) => {
+      refuseEmptyCodexConfigPath(options.codexConfig, "--codex-config");
       const cliOpts: Parameters<typeof uninstall>[0] = {};
       if (options.apply) cliOpts.apply = true;
       if (options.restoreFrom) cliOpts.restoreFrom = options.restoreFrom;

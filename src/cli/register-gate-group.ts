@@ -14,6 +14,19 @@ const RUNTIME_HELP =
   "(its `hooks` array becomes empty, so other hooks keep their trust because positions do not move). " +
   "A later `harness apply --runtime codex --install` re-renders that block and brings disabled units back";
 
+/**
+ * Refuses a Codex config flag given with an empty value (most often an unset
+ * shell variable), which would otherwise act on the default config or on the
+ * working directory. Call it where the flag is read, before anything else.
+ */
+export function refuseEmptyCodexConfigPath(value: string | undefined, flag: string): void {
+  if (value !== "") return;
+  throw new HarnessExitError(
+    `${flag} got an empty value; give it a path, or leave ${flag} out for the default Codex config`,
+    EX_USAGE,
+  );
+}
+
 /** Validates `--runtime` and the path flag that belongs to it. */
 function parseGateRuntime(
   options: { runtime?: string; settings?: string; config?: string },
@@ -31,6 +44,7 @@ function parseGateRuntime(
   if (runtime === "codex" && options.settings) {
     throw new HarnessExitError("--settings only applies to --runtime claude; use --config", EX_USAGE);
   }
+  if (runtime === "codex") refuseEmptyCodexConfigPath(options.config, "--config");
   return runtime;
 }
 
