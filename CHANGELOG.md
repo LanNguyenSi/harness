@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-22
+
 ### Changed
 
 - `harness apply --codex-config`, `harness gate disable` / `gate enable --runtime codex --config` and `harness uninstall --codex-config` now refuse an empty value (most often an unset shell variable) with a usage error (exit `64`) that names the flag, before anything is read or written; leave the flag out for the default Codex config. Until now `gate` and `uninstall` took an empty value for the default, and `apply --install` for the working directory. A call without the flag, and `gate --config` without `--runtime codex`, behave as before. (#822, 9bf896c)
