@@ -21,8 +21,8 @@ function flushed(stream: FlushableStream): Promise<void> {
       // drainStdio is called) is covered only for a stream that
       // tolerateClosedStdio already gave a listener. A failed stream has
       // nothing left to wait for, so the error also settles the flush,
-      // whether or not the stream calls the write callback. The exit code is
-      // already decided.
+      // whether or not the stream calls the write callback. The flush decides
+      // no exit code.
       stream.on?.("error", () => resolve());
       if (stream.destroyed || !stream.writable) {
         resolve();
@@ -38,26 +38,47 @@ function flushed(stream: FlushableStream): Promise<void> {
 }
 
 const tolerated = new WeakSet<object>();
+/** Streams a caller of tolerateClosedStdio holds: a write error there never changes the exit code. */
+const exitCodeStands = new WeakSet<object>();
 
 /**
  * Put a no-op 'error' listener on each stream, once. A write to a pipe whose
  * reader has gone fails with EPIPE, and a stream with no listener turns that
  * event into an uncaught exception: the process exits 1, which a hook host
- * reads as allow. The binary's entry point calls this before run(), and the
- * branch-protection hook calls it at its own entry for the streams it was
- * given, so an error emitted while a verb is still running (or awaiting git,
- * for example) cannot change the exit code; the listener drainStdio attaches
- * can come too late for that. The decision is already made by the time a
- * write fails, so the error carries nothing the caller could act on.
+ * reads as allow. The branch-protection hook calls this at its own entry for
+ * the streams it was given, so an error emitted while it is still awaiting git
+ * cannot change the exit code; the listener drainStdio attaches can come too
+ * late for that. Calling this says that the exit code is a decision, which no
+ * write error on these streams changes: watchStdio reports none for a stdout
+ * passed here.
  */
 export function tolerateClosedStdio(
-  streams: readonly { on?(event: "error", listener: () => void): unknown }[] = [process.stdout, process.stderr],
+  streams: readonly { on?(event: "error", listener: () => void): unknown }[],
 ): void {
   for (const stream of streams) {
+    exitCodeStands.add(stream);
     if (typeof stream.on !== "function" || tolerated.has(stream)) continue;
     tolerated.add(stream);
     stream.on("error", () => undefined);
   }
+}
+
+/**
+ * For the binary's entry point, before run(): listen for write errors on
+ * stdout and stderr, so none of them is an uncaught exception, however early
+ * it is emitted. The returned function gives the first error that means output
+ * on stdout was not written, or undefined. A reader that has gone (EPIPE) is
+ * not such an error, an error of stderr is never reported, and nothing is
+ * reported for a stdout that a caller of tolerateClosedStdio holds.
+ */
+export function watchStdio(): () => Error | undefined {
+  const { stdout, stderr } = process;
+  let failure: Error | undefined;
+  stdout.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code !== "EPIPE") failure ??= err;
+  });
+  stderr.on("error", () => undefined);
+  return () => (exitCodeStands.has(stdout) ? undefined : failure);
 }
 
 /**

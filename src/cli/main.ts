@@ -18,22 +18,35 @@
 // homeDir/configPath there or hoist this assignment above the import.
 process.env["HARNESS_ALLOW_REAL_GENERATED_DIR"] = "1";
 
-import { drainStdio, tolerateClosedStdio } from "./drain-stdio.js";
+import { drainStdio, watchStdio } from "./drain-stdio.js";
 import { EX_SOFTWARE } from "./exit-codes.js";
 import { run } from "./index.js";
 
 // A verb whose reader has gone (`harness --version | true`) keeps its own exit
 // code. The listeners go on before run(): Node 26.15 can emit the EPIPE of a
 // synchronous write before the callback below runs, so the listener that
-// drainStdio attaches there comes too late.
-tolerateClosedStdio();
+// drainStdio attaches there comes too late. Any other write error on stdout (a
+// full disk) is recorded: the output is the result of a verb, so a verb that
+// would end with 0 ends with 1. The hook's exit code is its decision and stays.
+const stdoutFailure = watchStdio();
+
+const EXIT_OUTPUT_NOT_WRITTEN = 1;
 
 run().then(
   async (code) => {
     // process.exit drops what is still queued for a pipe whose reader is
     // behind, so wait (bounded) for stdout and stderr first.
     await drainStdio();
-    process.exit(code);
+    // A stream that has already failed does not make drainStdio wait, and its
+    // 'error' event may still be pending. A tick lets it arrive; a turn of the
+    // event loop (setImmediate) must not be used here, it also delivers a
+    // pending SIGXFSZ (a file size limit), which then kills the process.
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    const failure = stdoutFailure();
+    if (code !== 0 || failure === undefined) process.exit(code);
+    process.stderr.write(`harness: could not write to stdout (${failure.message})\n`);
+    await drainStdio();
+    process.exit(EXIT_OUTPUT_NOT_WRITTEN);
   },
   async (err) => {
     // Without this `.catch()`, an error

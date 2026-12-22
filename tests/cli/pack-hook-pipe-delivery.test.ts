@@ -13,8 +13,12 @@
 // exit 0 would read as an allow, so that block exits 2 with the reason on
 // stderr.
 //
+// Output that cannot be written for another reason (a read-only descriptor, a
+// file that may not grow) is a failure of a verb, and changes nothing for a
+// hook.
+//
 // These tests run dist/cli/main.js with piped stdio and a reader that starts
-// late or never. Build first (`npm run build`).
+// late or never, or with a descriptor that refuses the write. Build first (`npm run build`).
 
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -71,6 +75,12 @@ async function runWithSlowReader(opts: {
   closeStdout?: boolean;
   /** Close the parent's read end of the child's stderr before the child writes. */
   closeStderr?: boolean;
+  /** Give the child this descriptor as stdout, instead of a pipe. */
+  stdoutFd?: number;
+  /** Give the child this descriptor as stderr, instead of a pipe. */
+  stderrFd?: number;
+  /** Run the child under a file size limit of 0, so a write to a file fails with EFBIG. */
+  noFileGrowth?: boolean;
   extraEnv?: Record<string, string>;
   cwd: string;
   home: string;
@@ -94,9 +104,11 @@ async function runWithSlowReader(opts: {
       env["HARNESS_TEST_QUEUED_STDERR_BYTES"] = String(opts.preloadQueuedStderrBytes);
     }
   }
-  const child = spawn(process.execPath, [...nodeArgs, MAIN_JS, ...opts.args], {
+  const argv = [process.execPath, ...nodeArgs, MAIN_JS, ...opts.args];
+  if (opts.noFileGrowth === true) argv.unshift("/bin/sh", "-c", 'ulimit -f 0 && exec "$0" "$@"');
+  const child = spawn(argv[0] as string, argv.slice(1), {
     cwd: opts.cwd,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: ["pipe", opts.stdoutFd ?? "pipe", opts.stderrFd ?? "pipe"],
     env,
   });
   const pid = child.pid as number;
@@ -113,28 +125,30 @@ async function runWithSlowReader(opts: {
       // already exited
     }
   });
-  child.stdin.on("error", () => undefined);
-  child.stdin.end(opts.stdin ?? "");
+  child.stdin?.on("error", () => undefined);
+  child.stdin?.end(opts.stdin ?? "");
   // Paused: nothing is read, so the pipes back up, until the reader starts.
-  child.stdout.pause();
-  child.stderr.pause();
+  child.stdout?.pause();
+  child.stderr?.pause();
   // The child needs far longer than this to start and write, so its first
   // write lands on a pipe nobody reads any more.
-  if (opts.closeStdout === true) child.stdout.destroy();
-  if (opts.closeStderr === true) child.stderr.destroy();
+  if (opts.closeStdout === true) child.stdout?.destroy();
+  if (opts.closeStderr === true) child.stderr?.destroy();
   const out: Buffer[] = [];
   const err: Buffer[] = [];
-  child.stdout.on("data", (c: Buffer) => out.push(c));
-  child.stderr.on("data", (c: Buffer) => err.push(c));
+  child.stdout?.on("data", (c: Buffer) => out.push(c));
+  child.stderr?.on("data", (c: Buffer) => err.push(c));
   const ended = Promise.all(
-    [child.stdout, child.stderr].map((s) => new Promise<void>((resolve) => s.once("close", () => resolve()))),
+    [child.stdout, child.stderr].flatMap((s) =>
+      s === null ? [] : [new Promise<void>((resolve) => s.once("close", () => resolve()))],
+    ),
   );
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
   setTimeout(() => {
-    child.stdout.resume();
-    child.stderr.resume();
+    child.stdout?.resume();
+    child.stderr?.resume();
   }, opts.readerDelayMs ?? READER_DELAY_MS);
   let hung = false;
   const killer = setTimeout(() => {
@@ -145,6 +159,15 @@ async function runWithSlowReader(opts: {
   await ended;
   clearTimeout(killer);
   return { code, signal, stdout: Buffer.concat(out), stderr: Buffer.concat(err), hung };
+}
+
+/** A descriptor of a new file in `dir`, closed after the run: read-only, or open for writing. */
+function fileFd(dir: string, flags: "r" | "w"): number {
+  const file = path.join(dir, `sink-${flags}`);
+  fs.writeFileSync(file, "");
+  const fd = fs.openSync(file, flags);
+  cleanups.push(() => fs.closeSync(fd));
+  return fd;
 }
 
 function oversizedManifest(dir: string): string {
@@ -508,6 +531,79 @@ describe("a verb that writes after start-up keeps its exit code with that reader
       expect(run.signal).toBeNull();
       expect(run.code).toBe(code);
       expect(run.stderr.toString("utf8")).not.toMatch(/EPIPE|Unhandled|node:events/);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// A write that fails for another reason than a closed reader loses output
+// somebody asked for. A read-only descriptor gives EBADF. A file that may not
+// grow gives EFBIG on the write of the output only, as a full disk does: the
+// empty write of the drain succeeds there.
+describe("stdout that cannot be written", () => {
+  const describeArgs = () => ["describe", "--config", packManifest()];
+
+  it.each([
+    { name: "describe, stdout read-only", args: describeArgs, sink: "r" as const, code: 1, message: /EBADF/ },
+    { name: "describe, stdout a file that may not grow", args: describeArgs, sink: "w" as const, code: 1, message: /EFBIG/ },
+    { name: "an unknown verb keeps its code, stdout read-only", args: () => ["no-such-verb"], sink: "r" as const, code: 64 },
+  ])(
+    "$name: exit $code",
+    async ({ args, sink, code, message }) => {
+      const dir = tmpDir("harness-pipe-unwritable-");
+      const run = await runWithSlowReader({
+        args: args(),
+        stdoutFd: fileFd(dir, sink),
+        noFileGrowth: sink === "w",
+        cwd: dir,
+        home: dir,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(code);
+      const text = run.stderr.toString("utf8");
+      expect(text).not.toMatch(/Unhandled|node:events/);
+      if (message === undefined) {
+        expect(text).not.toContain("could not write to stdout");
+      } else {
+        expect(text).toMatch(/^harness: could not write to stdout.*\n$/);
+        expect(text).toMatch(message);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a read-only stderr is not reported: describe exits 0",
+    async () => {
+      const dir = tmpDir("harness-pipe-unwritable-err-");
+      const run = await runWithSlowReader({ args: describeArgs(), stderrFd: fileFd(dir, "r"), cwd: dir, home: dir });
+      expect(run.hung).toBe(false);
+      expect(run.code).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each([
+    { name: "claude-code allow", branch: "feature", runtimeArgs: [], code: 0 },
+    { name: "claude-code block (the envelope is lost)", branch: "master", runtimeArgs: [], code: 2 },
+    { name: "codex allow", branch: "feature", runtimeArgs: ["--runtime", "codex"], code: 0 },
+    { name: "codex block", branch: "master", runtimeArgs: ["--runtime", "codex"], code: 2 },
+  ])(
+    "the hook keeps the exit code of its decision, stdout read-only: $name exits $code",
+    async ({ branch, runtimeArgs, code }) => {
+      const repo = protectedRepo(branch);
+      const run = await runWithSlowReader({
+        args: ["pack", "hook", "branch-protection", "--config", packManifest(), ...runtimeArgs],
+        stdin: writeEventIn(repo),
+        stdoutFd: fileFd(tmpDir("harness-pipe-unwritable-hook-"), "r"),
+        cwd: repo,
+        home: repo,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(code);
+      expect(run.stderr.toString("utf8")).not.toContain("harness: could not write to stdout");
     },
     TEST_TIMEOUT_MS,
   );
