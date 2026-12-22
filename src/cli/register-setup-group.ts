@@ -16,11 +16,13 @@ import {
 } from "./apply/index.js";
 import { isRuntime, KNOWN_RUNTIMES, type Runtime } from "../policy-packs/index.js";
 import { exportManifest } from "./export.js";
+import { resolveCodexConfigPath } from "./apply/apply.js";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { detect as detectInit } from "./init/detect.js";
 import { init, isTemplate, KNOWN_TEMPLATES } from "./init/index.js";
 import { runInteractive } from "./init/interactive.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
+import { refuseEmptyCodexConfigPath } from "./register-gate-group.js";
 
 export function registerSetupGroup(
   program: Command,
@@ -473,6 +475,7 @@ export function registerSetupGroup(
         quiet?: boolean;
         json?: boolean;
       }) => {
+        refuseEmptyCodexConfigPath(options.codexConfig, "--codex-config");
         let runtime: Runtime | undefined;
         if (options.runtime !== undefined) {
           if (!isRuntime(options.runtime)) {
@@ -683,7 +686,16 @@ export function registerSetupGroup(
                 opencodeConfigPath,
                 anyChanged,
                 runtime: result.runtime,
-                ...(options.codexConfig !== undefined ? { codexInstallTarget: options.codexConfig } : {}),
+                // A relative path is printed absolute, resolved as
+                // --install resolves it, so the command works from any
+                // directory.
+                ...(options.codexConfig !== undefined
+                  ? {
+                      codexInstallTarget: path.isAbsolute(options.codexConfig)
+                        ? options.codexConfig
+                        : resolveCodexConfigPath(options.codexConfig),
+                    }
+                  : {}),
                 ...((result.targetWritten || result.targetInSync) && result.targetPath
                   ? { targetPath: result.targetPath }
                   : {}),

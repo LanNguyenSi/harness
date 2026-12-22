@@ -12,7 +12,7 @@
 // layer is responsible for deciding whether to print it (--quiet, --json,
 // dry-run, etc).
 //
-// Runtime awareness (task f9d49e97; reviewer finding, batch18-R1, on
+// Runtime awareness (task f9d49e97; reviewer finding on
 // f34eb233, verified PRE-EXISTING): this module used to ignore `--runtime`
 // entirely and always emit the Claude Code settings.json-merge /
 // `claude -p` block, even under `--runtime codex` and `--runtime opencode`
@@ -53,10 +53,12 @@ export interface NextStepsContext {
    */
   codexConfigPath?: string;
   /**
-   * The Codex config the call named with `--codex-config`, as typed. Only read
-   * when `runtime === "codex"` and no install ran: the printed install command
-   * repeats it (shell-quoted), so it installs where the call pointed. Absent
-   * when the call named none (the default `~/.codex/config.toml`).
+   * The Codex config the call named with `--codex-config`: an absolute path as
+   * typed, any other one already made absolute by the caller. Only read when
+   * `runtime === "codex"` and no install ran: the printed install command
+   * repeats it (shell-quoted), so it installs where the call pointed from any
+   * directory. Absent when the call named none (the default
+   * `~/.codex/config.toml`).
    */
   codexInstallTarget?: string;
   /**

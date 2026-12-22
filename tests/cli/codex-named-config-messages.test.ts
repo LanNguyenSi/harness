@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 import { generateCodexConfig } from "../../src/cli/apply/generate-codex-config.js";
 import {
@@ -24,7 +24,8 @@ import { checkCodexLiveHooks } from "../../src/cli/doctor/hook-liveness.js";
 import { codexGateDisable } from "../../src/cli/gate/codex-disable.js";
 import { codexGateEnable } from "../../src/cli/gate/codex-enable.js";
 import { codexSnapshotPath } from "../../src/cli/gate/codex-snapshot.js";
-import { buildProgram } from "../../src/cli/index.js";
+import { EX_USAGE } from "../../src/cli/exit-codes.js";
+import { buildProgram, run } from "../../src/cli/index.js";
 import { parseManifest } from "../../src/schema/index.js";
 
 const INSTALL = "harness apply --runtime codex --install";
@@ -285,7 +286,7 @@ describe("the doctor's message for a version 2 gate snapshot", () => {
 });
 
 describe("apply's next-steps hint, through the CLI", () => {
-  async function applyOutput(extra: string[]): Promise<string> {
+  function writeApplyManifest(): string {
     const manifestPath = path.join(tmp, "harness.yaml");
     fs.writeFileSync(
       manifestPath,
@@ -298,6 +299,11 @@ describe("apply's next-steps hint, through the CLI", () => {
         policy_packs: [{ name: "branch-protection" }],
       }),
     );
+    return manifestPath;
+  }
+
+  async function applyOutput(extra: string[]): Promise<string> {
+    const manifestPath = writeApplyManifest();
     let out = "";
     const program = buildProgram({
       stdout: (s: string) => {
@@ -323,5 +329,86 @@ describe("apply's next-steps hint, through the CLI", () => {
     expect(out).toContain("Install the harness-managed hook block into ~/.codex/config.toml:");
     expect(out).toContain(`  ${INSTALL}\n`);
     expect(out).not.toContain(`${INSTALL} --codex-config`);
+  });
+
+  describe("a relative or unexpanded --codex-config", () => {
+    const originalCwd = process.cwd();
+    let cwd: string;
+    let home: string;
+
+    beforeEach(() => {
+      cwd = path.join(tmp, "cwd");
+      home = path.join(tmp, "home");
+      // `cwd/via` leads to `elsewhere/dir`, so `via/..` is `elsewhere`.
+      fs.mkdirSync(path.join(tmp, "elsewhere", "dir"), { recursive: true });
+      fs.mkdirSync(cwd);
+      fs.mkdirSync(home);
+      fs.symlinkSync(path.join(tmp, "elsewhere", "dir"), path.join(cwd, "via"));
+      vi.stubEnv("HOME", home);
+      process.chdir(cwd);
+    });
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ["a relative path", () => "sub/c.toml", () => `${cwd}/sub/c.toml`, () => `${cwd}/sub/c.toml`],
+      ["an unexpanded ~/", () => "~/c.toml", () => `${home}/c.toml`, () => `${home}/c.toml`],
+      [
+        "a .. behind a directory link",
+        () => "via/../c.toml",
+        () => `${cwd}/via/../c.toml`,
+        () => `${tmp}/elsewhere/c.toml`,
+      ],
+      [
+        "an absolute path (printed as typed)",
+        () => `${tmp}//abs/./c.toml`,
+        () => `${tmp}//abs/./c.toml`,
+        () => `${tmp}/abs/c.toml`,
+      ],
+    ])("%s: the sentence and the command name the file --install writes", async (_title, typed, printed, written) => {
+      const out = await applyOutput(["--codex-config", typed()]);
+      expect(out).toContain(`Install the harness-managed hook block into ${printed()}:`);
+      expect(out).toContain(`  ${INSTALL} --codex-config ${printed()}\n`);
+      expect(fs.existsSync(written())).toBe(false);
+
+      await applyOutput(["--install", "--codex-config", typed()]);
+      expect(fs.readFileSync(written(), "utf8")).toContain(CODEX_MANAGED_BEGIN);
+    });
+  });
+
+  it.each([
+    ["without --install", []],
+    ["with --install", ["--install"]],
+  ])("an empty --codex-config %s is a usage error before anything is read or written", async (_title, extra) => {
+    const home = path.join(tmp, "home");
+    fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".codex", "config.toml"), 'model = "gpt-5.5"\n');
+    const manifestPath = writeApplyManifest();
+    vi.stubEnv("HOME", home);
+    try {
+      let out = "";
+      let err = "";
+      const code = await run({
+        argv: ["apply", "--config", manifestPath, "--runtime", "codex", ...extra, "--codex-config", ""],
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: (s) => {
+          err += s;
+        },
+      });
+      expect(code).toBe(EX_USAGE);
+      expect(err).toContain("--codex-config got an empty value");
+      expect(err).toContain("leave --codex-config out");
+      expect(out).toBe("");
+      expect(fs.readdirSync(tmp).sort()).toEqual(["harness.yaml", "home"]);
+      expect(fs.readdirSync(path.join(home, ".codex"))).toEqual(["config.toml"]);
+      expect(fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8")).toBe('model = "gpt-5.5"\n');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

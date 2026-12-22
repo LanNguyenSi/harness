@@ -3,7 +3,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateCodexConfig } from "../../../src/cli/apply/generate-codex-config.js";
 import {
   planCodexConfigInstall,
@@ -119,6 +119,42 @@ function installTwoUnits(): string {
 }
 
 describe("harness gate --runtime codex", () => {
+  it.each([
+    ["disable", ["--matcher", "apply_patch"], false],
+    ["disable", [], false],
+    ["enable", [], true],
+  ])("gate %s %j with an empty --config is a usage error that leaves the default config alone", async (verb, extra, disabledFirst) => {
+    // The default config of a temporary home, never the real one.
+    const home = path.join(tmp, "home");
+    const codexHome = path.join(home, ".codex");
+    const defaultConfig = path.join(codexHome, "config.toml");
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.copyFileSync(configPath, defaultConfig);
+    vi.stubEnv("HOME", home);
+    try {
+      if (disabledFirst) {
+        expect((await gate("disable", "--runtime", "codex", "--matcher", "apply_patch")).code).toBe(EX_OK);
+      }
+      const before = fs.readFileSync(defaultConfig, "utf8");
+      const files = fs.readdirSync(codexHome).sort();
+      const r = await gate(verb, "--runtime", "codex", "--config", "", ...extra);
+      expect(r.code).toBe(EX_USAGE);
+      expect(r.stderr).toContain("--config got an empty value");
+      expect(r.stderr).toContain("leave --config out");
+      expect(r.stdout).toBe("");
+      expect(fs.readFileSync(defaultConfig, "utf8")).toBe(before);
+      expect(fs.readdirSync(codexHome).sort()).toEqual(files);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("an empty --config without --runtime codex is ignored, as the Claude gate does", async () => {
+    const r = await gate("disable", "--config", "", "--settings", settingsPath);
+    expect(r.code).toBe(EX_OK);
+    expect(r.stdout).toContain(`candidate hook groups in ${settingsPath}:`);
+  });
+
   it("lists, disables and re-enables the Codex block through the CLI", async () => {
     const original = fs.readFileSync(configPath, "utf8");
 

@@ -540,7 +540,8 @@ function resolveTargetPath(target: string, homeDir?: string): string {
 }
 
 /**
- * The Codex config path handed to the installer. A `..` after a directory link
+ * The Codex config path handed to the installer, and the one apply's next
+ * steps print for a relative `--codex-config`. A `..` after a directory link
  * leads elsewhere than a lexical fold of the spelling (`via/..` is the parent
  * of where `via` leads), so a path with a `..` segment is made absolute without
  * folding and the installer takes it through the directory the kernel reaches.
@@ -549,7 +550,7 @@ function resolveTargetPath(target: string, homeDir?: string): string {
  * normal route for a `~` spelling. A path without a `..` (a bare `~` included)
  * resolves as `resolveTargetPath` does.
  */
-function resolveCodexConfigPath(target: string): string {
+export function resolveCodexConfigPath(target: string): string {
   let spelled = target;
   if (target.startsWith("~/")) spelled = `${os.homedir()}${path.sep}${target.slice(2)}`;
   if (!spelled.split(path.sep).includes("..")) return resolveTargetPath(spelled);

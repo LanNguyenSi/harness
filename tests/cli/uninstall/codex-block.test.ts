@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildProgram } from "../../../src/cli/index.js";
+import { EX_USAGE } from "../../../src/cli/exit-codes.js";
+import { buildProgram, run as runHarness } from "../../../src/cli/index.js";
 import {
   CODEX_MANAGED_BEGIN,
   CODEX_MANAGED_END,
@@ -290,6 +291,29 @@ async function runCli(args: string[]): Promise<CliRun> {
 
 describe("uninstall codex hook block: CLI output", () => {
   const warningLine = (p: string): string => `warning: ${p} still holds a harness-managed Codex hook block`;
+
+  it("an empty --codex-config is a usage error that removes nothing", async () => {
+    // The default config this run would derive from --home.
+    write(derivedCodex, BLOCK);
+    const manifest = path.join(homeDir, "harness.yaml");
+    write(manifest, "version: 1\n");
+    let out = "";
+    let err = "";
+    const code = await runHarness({
+      argv: ["uninstall", "--apply", "--codex-config", "", "--home", homeDir, "--settings", settingsPath],
+      stdout: (s) => {
+        out += s;
+      },
+      stderr: (s) => {
+        err += s;
+      },
+    });
+    expect(code).toBe(EX_USAGE);
+    expect(err).toContain("--codex-config got an empty value");
+    expect(err).toContain("leave --codex-config out");
+    expect(out).toBe("");
+    expect(fs.existsSync(manifest)).toBe(true);
+  });
 
   it("dry-run names the path and the removal step next to the other findings", async () => {
     write(derivedCodex, BLOCK);
