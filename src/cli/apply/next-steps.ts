@@ -74,8 +74,9 @@ export interface NextStepsContext {
   configPath?: string;
   /**
    * The name the call passed to `--project`, as given. Repeated like
-   * `configPath`, except for a name with control characters: it selects no
-   * layer, and printing it would send them to the terminal.
+   * `configPath`. A name with a C0, DEL or C1 character is left out: it
+   * selects no layer. A name with a direction mark or a line separator does
+   * select one, so it is shown escaped and no command is printed.
    */
   project?: string;
   /**
@@ -110,22 +111,29 @@ function isPrintable(text: string): boolean {
   return escapeControlCharsForDisplay(text) === text;
 }
 
+/** The name a command has to carry as `--project`: none when the call gave
+ * none, or one with a C0, DEL or C1 character, which apply rejects. */
+function carriedProject(project: string | undefined): string | undefined {
+  return project === undefined || sanitizeProjectForDisplay(project) !== project ? undefined : project;
+}
+
 /** The call's `--config` and `--project`, for a command that has to load the
  * same manifest as the call did. */
 function manifestFlags(ctx: Pick<NextStepsContext, "configPath" | "project">): string {
   const config = ctx.configPath === undefined ? "" : ` --config ${shellQuote(ctx.configPath)}`;
-  const project = ctx.project === undefined || sanitizeProjectForDisplay(ctx.project) !== ctx.project ? "" : ` --project ${shellQuote(ctx.project)}`;
+  const name = carriedProject(ctx.project);
+  const project = name === undefined ? "" : ` --project ${shellQuote(name)}`;
   return `${config}${project}`;
 }
 
-/** What stands where a command would: the named paths that keep it from being
- * printed (escaped), and how to run it by hand. Null when every path of the
- * call that the command carries is printable. */
+/** What stands where a command would: the values of the call that keep it from
+ * being printed (escaped), and how to run it by hand. Null when every value
+ * that the command carries is printable. */
 function commandRefusedNote(
-  paths: ReadonlyArray<readonly [flag: string, value: string | undefined]>,
+  values: ReadonlyArray<readonly [flag: string, value: string | undefined]>,
   added: string,
 ): string | null {
-  const unprintable = paths.flatMap(([flag, value]) =>
+  const unprintable = values.flatMap(([flag, value]) =>
     value === undefined || isPrintable(value) ? [] : [`${flag} ${escapeControlCharsForDisplay(value)}`],
   );
   if (unprintable.length === 0) return null;
@@ -193,6 +201,7 @@ function formatCodexNextSteps(ctx: NextStepsContext): string {
       [
         ["--codex-config", target],
         ["--config", ctx.configPath],
+        ["--project", carriedProject(ctx.project)],
       ],
       "`--runtime codex --install`",
     ) ?? `${CODEX_INSTALL_COMMAND}${codexConfigFlag(target ?? null, "--codex-config")}${manifestFlags(ctx)}`;
@@ -283,7 +292,13 @@ export function formatNextSteps(ctx: NextStepsContext): string {
       ? "Generated manifest is already up to date."
       : "Generated files written. Nothing is wired into Claude Code yet.";
   const applyWith = (added: string): string =>
-    commandRefusedNote([["--config", ctx.configPath]], `\`${added}\``) ??
+    commandRefusedNote(
+      [
+        ["--config", ctx.configPath],
+        ["--project", carriedProject(ctx.project)],
+      ],
+      `\`${added}\``,
+    ) ??
     `harness apply ${added}${manifestFlags(ctx)}`;
   const oneShot = isPrintable(ctx.generatedSettingsPath)
     ? `claude -p "..." --settings ${ctx.generatedSettingsPath}`

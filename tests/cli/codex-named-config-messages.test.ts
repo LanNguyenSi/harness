@@ -222,10 +222,14 @@ describe("an installer refusal of `harness apply`, through the CLI", () => {
       () => ` --config '${tmp}/m x/h.yaml' --project 'my app'`,
     ],
     ["a project name with a control character is left out", null, ["--project", "a\u001bb"], () => ""],
-  ] as [string, string | null, string[], () => string][])("%s", async (_title, config, extra, flags) => {
+    // Every special character a path may hold and still be printed unquoted.
+    ["a bare --codex-config path", null, ["--project", "p"], () => " --project p", "c_d@e+f:g,h.i-j/config.toml"],
+  ] as [string, string | null, string[], () => string, string?][])("%s", async (_title, config, extra, flags, bare) => {
     const args = config === null ? extra : ["--config", manifestAt(config), ...extra];
-    const { prose, json } = await refusal(spaced, args);
-    const command = `re-run \`${INSTALL} --codex-config ${spacedWord}${flags()}\`. `;
+    const codexConfig = bare === undefined ? spaced : path.join(tmp, bare);
+    const { prose, json } = await refusal(codexConfig, args);
+    const word = bare === undefined ? spacedWord : codexConfig;
+    const command = `re-run \`${INSTALL} --codex-config ${word}${flags()}\`. `;
     expect(prose).toContain(command);
     expect(json).toContain(command);
   });

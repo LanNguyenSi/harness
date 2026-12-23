@@ -70,7 +70,9 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * values), `src/cli/register-inspect-group.ts`
  * (`harness diff --since-apply` warnings, `diff` override warnings),
  * `src/cli/uninstall/register.ts` (inventory warnings, the Codex block
- * warning), `src/cli/init/interactive.ts` (restart hints, snapshot
+ * warning), `src/cli/apply/next-steps.ts` (the paths and names of the
+ * post-apply next steps, and an installer refusal of `apply`, in prose and in
+ * the `error` of its `--json` form), `src/cli/init/interactive.ts` (restart hints, snapshot
  * warnings, MCP and composer warnings, the not-valid-JSON note, the wire-now
  * failure and retry lines, the MCP registration lines, the environment
  * probe, the Codex install lines, the bridge message, the validate
@@ -124,7 +126,8 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * diffs, the dry-run file list), whose warning lines are escaped above; the
  * `value` of each wizard checkbox choice (the runtime id the wizard reads
  * back, never displayed); and every `--json` payload and returned library
- * value, which JSON escapes on its own.
+ * value (JSON escapes their C0 controls on its own), except the `error` of
+ * apply's `codex-install-refuse` outcome, which is the escaped refusal text.
  */
 export function escapeControlCharsForDisplay(text: string): string {
   return text.replace(
