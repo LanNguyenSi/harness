@@ -119,10 +119,33 @@ export function buildProgram(opts: RunOptions = {}): Command {
   return program;
 }
 
+// A host runs `pack hook ...` before a tool call and reads only exit 2 as a
+// block: any other non-zero code lets the call run. The value of an option the
+// parser rejects is unknown, so the words are counted without guessing which
+// option took which: every argument that does not start with "-" is a word.
+function isPackHookCall(argv: readonly string[]): boolean {
+  const words = argv.filter((arg) => !arg.startsWith("-"));
+  return words[0] === "pack" && words[1] === "hook";
+}
+
+const HOOK_CALL_FAILED =
+  "harness pack hook: BLOCK: the hook did not run (see above), so no tool call is judged " +
+  "and every one is refused. Ask the operator to correct the hook line.\n";
+
 export async function run(opts: RunOptions = {}): Promise<number> {
   const argv = opts.argv ?? process.argv.slice(2);
   const stderr = opts.stderr ?? ((s: string) => process.stderr.write(s));
-  const program = buildProgram(opts);
+  const code = await parseAndReport(buildProgram(opts), argv, stderr);
+  if (code === 0 || code === 2 || !isPackHookCall(argv)) return code;
+  stderr(HOOK_CALL_FAILED);
+  return 2;
+}
+
+async function parseAndReport(
+  program: Command,
+  argv: string[],
+  stderr: (s: string) => void,
+): Promise<number> {
   try {
     await program.parseAsync(argv, { from: "user" });
     return 0;

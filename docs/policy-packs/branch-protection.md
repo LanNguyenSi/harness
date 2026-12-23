@@ -175,6 +175,23 @@ line on stderr that names the flag, before the event and the manifest are
 read. Without the refusal the hook would judge by the default manifest or by
 the event's cwd. The line `harness apply` writes carries neither option.
 
+A hook line that the command-line parser rejects is refused too: an unknown
+option, `--config`, `--cwd`, `--project` or `--runtime` as the last word
+without a value, and `pack hook` without or with an unknown subcommand. Exit
+2 under either runtime, nothing on stdout, and on stderr the parser's error
+line (or its help block) followed by one line that says every tool call is
+refused until the operator corrects the hook line. The event and the manifest
+are not read. This covers every call whose first two arguments that do not
+start with `-` are `pack hook`, so a rejected option placed before them counts
+as well.
+
+Still open for a line without the guard described under [Missing or broken
+`harness` binary](#missing-or-broken-harness-binary-path-drift): a misspelled
+`pack` or `hook` (or a rejected option whose value stands before them) is not
+recognised as a hook call and ends with exit 64, and `--help` or `--version`
+print and end with exit 0. A host reads either as an allow. The guarded line
+turns the 64 into 2; the 0 passes through it.
+
 ## Configuration
 
 ```yaml
