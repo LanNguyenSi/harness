@@ -15,22 +15,27 @@ const RUNTIME_HELP =
   "A later `harness apply --runtime codex --install` re-renders that block and brings disabled units back";
 
 /**
- * Refuses a Codex config flag given with an empty value (most often an unset
- * shell variable), which would otherwise act on the default config or on the
- * working directory. Call it where the flag is read, before anything else.
+ * Refuses a path option given with an empty value (most often an unset shell
+ * variable), which would otherwise fall back to a default the caller did not
+ * ask for and edit or tear down the default install. Call it where the option
+ * is read, before the first file access. `fallback` names what the option
+ * falls back to when it is left out, so this one rule reads the same for every
+ * path option of every verb.
  */
-export function refuseEmptyCodexConfigPath(value: string | undefined, flag: string): void {
+export function refuseEmptyPathOption(value: string | undefined, flag: string, fallback: string): void {
   if (value !== "") return;
   throw new HarnessExitError(
-    `${flag} got an empty value; give it a path, or leave ${flag} out for the default Codex config`,
+    `${flag} got an empty value; give it a path, or leave ${flag} out for ${fallback}`,
     EX_USAGE,
   );
 }
 
-/** Validates `--runtime` and the path flag that belongs to it. */
+/** Validates the path options and `--runtime`, refusing an empty path first. */
 function parseGateRuntime(
   options: { runtime?: string; settings?: string; config?: string },
 ): "claude" | "codex" {
+  const fallback = "the file the rest of the call names, by default ~/.claude/settings.json (--runtime codex: ~/.codex/config.toml)";
+  for (const name of ["settings", "config"] as const) refuseEmptyPathOption(options[name], `--${name}`, fallback);
   const runtime = options.runtime ?? "claude";
   if (runtime !== "claude" && runtime !== "codex") {
     throw new HarnessExitError(
@@ -44,7 +49,6 @@ function parseGateRuntime(
   if (runtime === "codex" && options.settings) {
     throw new HarnessExitError("--settings only applies to --runtime claude; use --config", EX_USAGE);
   }
-  if (runtime === "codex") refuseEmptyCodexConfigPath(options.config, "--config");
   return runtime;
 }
 

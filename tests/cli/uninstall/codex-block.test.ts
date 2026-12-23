@@ -289,30 +289,75 @@ async function runCli(args: string[]): Promise<CliRun> {
   return run;
 }
 
+/** Every entry under `root` with its content; a changed, new or removed file shows up here. */
+function snapshotTree(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of fs.readdirSync(root, { withFileTypes: true, recursive: true })) {
+    const full = path.join(e.parentPath, e.name);
+    out[path.relative(root, full)] = e.isDirectory() ? "<dir>" : fs.readFileSync(full, "utf8");
+  }
+  return out;
+}
+
 describe("uninstall codex hook block: CLI output", () => {
   const warningLine = (p: string): string => `warning: ${p} still holds a harness-managed Codex hook block`;
 
-  it("an empty --codex-config is a usage error that removes nothing", async () => {
-    // The default config this run would derive from --home.
+  it.each([
+    // [empty flag, the default it falls back to]
+    ["--home", "~/.claude/ as the settings home (without --state the state root then comes from HARNESS_HOME, else ~/.harness/ or the legacy ~/.claude/)"],
+    ["--state", "the --home directory if given, else HARNESS_HOME, else ~/.harness/ (legacy ~/.claude/)"],
+    ["--settings", "settings.json under --home, by default ~/.claude/settings.json"],
+    ["--restore-from", "no restore (selective removal with --apply, else a dry-run listing)"],
+    ["--codex-config", ".codex/config.toml next to --home, by default ~/.codex/config.toml"],
+  ])("uninstall with an empty %s is a usage error that removes nothing (with and without --apply)", async (flag, fallback) => {
+    // A harness-owned hook group so a teardown that wrongly ran would edit
+    // settings and leave a backup in homeDir; every override points into tmp.
     write(derivedCodex, BLOCK);
     const manifest = path.join(homeDir, "harness.yaml");
     write(manifest, "version: 1\n");
-    let out = "";
-    let err = "";
-    const code = await runHarness({
-      argv: ["uninstall", "--apply", "--codex-config", "", "--home", homeDir, "--settings", settingsPath],
-      stdout: (s) => {
-        out += s;
-      },
-      stderr: (s) => {
-        err += s;
-      },
-    });
-    expect(code).toBe(EX_USAGE);
-    expect(err).toContain("--codex-config got an empty value");
-    expect(err).toContain("leave --codex-config out");
-    expect(out).toBe("");
-    expect(fs.existsSync(manifest)).toBe(true);
+    write(
+      settingsPath,
+      `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: "apply_patch", hooks: [{ command: "harness pack hook branch-protection" }] }] } }, null, 2)}\n`,
+    );
+    const restoreSrc = path.join(tmp, "restore-src.json");
+    write(restoreSrc, "{}\n");
+    const stateDir = path.join(tmp, "state");
+    // An option that is not refused falls back to the home directory: never the real one.
+    homedirOverride.value = path.join(tmp, "fallback-home");
+
+    const overrides: Record<string, string> = {
+      "--home": homeDir,
+      "--state": stateDir,
+      "--settings": settingsPath,
+      "--restore-from": restoreSrc,
+      "--codex-config": derivedCodex,
+    };
+    for (const apply of [false, true]) {
+      const argv = ["uninstall"];
+      if (apply) argv.push("--apply");
+      for (const [name, value] of Object.entries(overrides)) {
+        argv.push(name, name === flag ? "" : value);
+      }
+      const before = snapshotTree(tmp);
+      let out = "";
+      let err = "";
+      const code = await runHarness({
+        argv,
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: (s) => {
+          err += s;
+        },
+      });
+      expect(code).toBe(EX_USAGE);
+      expect(err).toContain(`${flag} got an empty value`);
+      expect(err).toContain(`leave ${flag} out`);
+      expect(err).toContain(fallback);
+      expect(out).toBe("");
+      // Every file unchanged, and no backup, snapshot or new file written.
+      expect(snapshotTree(tmp)).toEqual(before);
+    }
   });
 
   it("dry-run names the path and the removal step next to the other findings", async () => {

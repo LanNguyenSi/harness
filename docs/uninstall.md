@@ -92,7 +92,10 @@ Flags: `--home <path>` overrides the settings home `~/.claude/` (and,
 without `--state`, the state root too); `--state <path>` overrides the
 state root; `--settings <path>` overrides `~/.claude/settings.json`;
 `--codex-config <path>` overrides the Codex config checked for the
-harness-managed block (read-only).
+harness-managed block (read-only). An empty value for any of these, or for
+`--restore-from <path>` (most often an unset shell variable), is refused
+with exit `64` before anything is read or written, naming the flag and the
+default it falls back to; leave the flag out to use that default.
 
 ## Recommended order
 

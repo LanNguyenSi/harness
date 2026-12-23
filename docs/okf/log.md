@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+## 2026-12-23
+
+- 2026-12-23T07:46:39Z, `harness gate disable` / `gate enable` and `harness uninstall` now refuse an empty path option (an unset shell variable) with exit `64` before any file access, naming the flag and the default it falls back to. `gate` covers `--settings` and `--config` under either runtime; `uninstall` covers `--home`, `--state`, `--settings`, `--restore-from` and `--codex-config`. The shared helper was renamed `refuseEmptyCodexConfigPath` -> `refuseEmptyPathOption` (the top block of `src/cli/register-gate-group.ts` grew three lines), so the nine `gate-kill-switch.md` citations of that file are re-pointed (61->65, 42->47, 365->369, 221-226->225-230, 257-263->261-267, 282->286, 320->324, 353->357, 291-296->295-300) and the paragraph that limited the refusal to the Codex `--config` now states the whole rule and cites `:25#"export function refuseEmptyPathOption"` plus `src/cli/uninstall/register.ts`. Re-verified against the edited `docs/CLI.md` (gate rows and uninstall row now name the empty-value refusal); `codex-adapter-parity-gaps.md` (source `docs/CLI.md`) re-verified: its claims (selectRuntime, `--target` exclusivity, `pack remove --force` pruning, doctor pack-expansion runtime and hook liveness, gate flags, the Codex event envelope) do not touch the empty-path refusal and are unchanged. `gate-kill-switch.md` and `codex-adapter-parity-gaps.md` re-stamped.
+
 ## 2026-12-18
 
 - 2026-12-23T07:05:25Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after the branch-protection hook began to refuse arguments it did not read: the parity doc names that refusal in its block contract and for a disabled pack, the kill-switch citations into the pack doc were re-pointed, the ledger claims are unchanged.

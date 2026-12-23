@@ -382,6 +382,7 @@ describe("apply's next-steps hint, through the CLI", () => {
   it.each([
     ["without --install", []],
     ["with --install", ["--install"]],
+    ["with an unknown runtime", ["--runtime", "bogus"]],
   ])("an empty --codex-config %s is a usage error before anything is read or written", async (_title, extra) => {
     const home = path.join(tmp, "home");
     fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
@@ -403,6 +404,7 @@ describe("apply's next-steps hint, through the CLI", () => {
       expect(code).toBe(EX_USAGE);
       expect(err).toContain("--codex-config got an empty value");
       expect(err).toContain("leave --codex-config out");
+      expect(err).toContain("~/.codex/config.toml");
       expect(out).toBe("");
       expect(fs.readdirSync(tmp).sort()).toEqual(["harness.yaml", "home"]);
       expect(fs.readdirSync(path.join(home, ".codex"))).toEqual(["config.toml"]);

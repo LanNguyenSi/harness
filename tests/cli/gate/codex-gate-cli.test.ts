@@ -118,43 +118,70 @@ function installTwoUnits(): string {
   return fs.readFileSync(configPath, "utf8");
 }
 
-describe("harness gate --runtime codex", () => {
-  it.each([
-    ["disable", ["--matcher", "apply_patch"], false],
-    ["disable", [], false],
-    ["enable", [], true],
-  ])("gate %s %j with an empty --config is a usage error that leaves the default config alone", async (verb, extra, disabledFirst) => {
-    // The default config of a temporary home, never the real one.
-    const home = path.join(tmp, "home");
-    const codexHome = path.join(home, ".codex");
-    const defaultConfig = path.join(codexHome, "config.toml");
-    fs.mkdirSync(codexHome, { recursive: true });
-    fs.copyFileSync(configPath, defaultConfig);
-    vi.stubEnv("HOME", home);
-    try {
-      if (disabledFirst) {
-        expect((await gate("disable", "--runtime", "codex", "--matcher", "apply_patch")).code).toBe(EX_OK);
+describe("harness gate path options: an empty value is a usage error", () => {
+  /** Every path under `root`, relative and sorted; a new backup or snapshot would show up here. */
+  function tree(root: string): string[] {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const rel = path.posix.join(path.relative(root, path.join(dir, e.name)), e.isDirectory() ? "/" : "");
+        out.push(rel);
+        if (e.isDirectory()) walk(path.join(dir, e.name));
       }
-      const before = fs.readFileSync(defaultConfig, "utf8");
-      const files = fs.readdirSync(codexHome).sort();
-      const r = await gate(verb, "--runtime", "codex", "--config", "", ...extra);
-      expect(r.code).toBe(EX_USAGE);
-      expect(r.stderr).toContain("--config got an empty value");
-      expect(r.stderr).toContain("leave --config out");
-      expect(r.stdout).toBe("");
-      expect(fs.readFileSync(defaultConfig, "utf8")).toBe(before);
-      expect(fs.readdirSync(codexHome).sort()).toEqual(files);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
+    };
+    walk(root);
+    return out.sort();
+  }
 
-  it("an empty --config without --runtime codex is ignored, as the Claude gate does", async () => {
-    const r = await gate("disable", "--config", "", "--settings", settingsPath);
-    expect(r.code).toBe(EX_OK);
-    expect(r.stdout).toContain(`candidate hook groups in ${settingsPath}:`);
-  });
+  // Every runtime, a misspelled one too: the empty path is reported before the runtime is looked at.
+  const calls = ["claude", "codex", "bogus"].flatMap((runtime) =>
+    ["disable", "enable"].flatMap((verb) => ["--settings", "--config"].map((flag) => [runtime, verb, flag] as const)),
+  );
 
+  it.each(calls)(
+    "runtime %s: gate %s with an empty %s exits 64 and leaves both defaults alone",
+    async (runtime, verb, flag) => {
+      // Both default targets live in a throwaway HOME, never the real one.
+      const home = path.join(tmp, "home");
+      const claudeDir = path.join(home, ".claude");
+      const codexDir = path.join(home, ".codex");
+      const defaultClaude = path.join(claudeDir, "settings.json");
+      const defaultCodex = path.join(codexDir, "config.toml");
+      fs.mkdirSync(claudeDir, { recursive: true });
+      fs.mkdirSync(codexDir, { recursive: true });
+      fs.copyFileSync(settingsPath, defaultClaude);
+      fs.copyFileSync(configPath, defaultCodex);
+      vi.stubEnv("HOME", home);
+      try {
+        if (verb === "enable") {
+          const setup =
+            runtime === "codex"
+              ? await gate("disable", "--runtime", "codex", "--matcher", "apply_patch")
+              : await gate("disable", "--settings", defaultClaude, "--matcher", "Edit");
+          expect(setup.code).toBe(EX_OK);
+        }
+        const claudeBefore = fs.readFileSync(defaultClaude, "utf8");
+        const codexBefore = fs.readFileSync(defaultCodex, "utf8");
+        const treeBefore = tree(home);
+        const matcher = verb === "disable" ? ["--matcher", "apply_patch"] : [];
+        const r = await gate(verb, "--runtime", runtime, ...matcher, flag, "");
+        expect(r.code).toBe(EX_USAGE);
+        expect(r.stderr).toContain(`${flag} got an empty value`);
+        expect(r.stderr).toContain(
+          `leave ${flag} out for the file the rest of the call names, by default ~/.claude/settings.json (--runtime codex: ~/.codex/config.toml)`,
+        );
+        expect(r.stdout).toBe("");
+        expect(fs.readFileSync(defaultClaude, "utf8")).toBe(claudeBefore);
+        expect(fs.readFileSync(defaultCodex, "utf8")).toBe(codexBefore);
+        expect(tree(home)).toEqual(treeBefore);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+});
+
+describe("harness gate --runtime codex", () => {
   it("lists, disables and re-enables the Codex block through the CLI", async () => {
     const original = fs.readFileSync(configPath, "utf8");
 
