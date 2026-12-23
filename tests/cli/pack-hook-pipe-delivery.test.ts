@@ -68,6 +68,8 @@ interface PipeRun {
 async function runWithSlowReader(opts: {
   args: string[];
   stdin?: string;
+  /** Write `stdin` but never close it, so a hook that waits for the event runs into its timeout. */
+  keepStdinOpen?: boolean;
   preloadQueuedBytes?: number;
   preloadQueuedStderrBytes?: number;
   readerDelayMs?: number;
@@ -126,7 +128,8 @@ async function runWithSlowReader(opts: {
     }
   });
   child.stdin?.on("error", () => undefined);
-  child.stdin?.end(opts.stdin ?? "");
+  if (opts.keepStdinOpen === true) child.stdin?.write(opts.stdin ?? "");
+  else child.stdin?.end(opts.stdin ?? "");
   // Paused: nothing is read, so the pipes back up, until the reader starts.
   child.stdout?.pause();
   child.stderr?.pause();
@@ -807,9 +810,9 @@ function homeWithPackManifest(): string {
   return home;
 }
 
-async function runHookLine(args: string[], branch: string, home: string, stdin?: string): Promise<PipeRun> {
+async function runHookLine(args: string[], branch: string, home: string): Promise<PipeRun> {
   const repo = protectedRepo(branch);
-  return runWithSlowReader({ args, stdin: stdin ?? writeEventIn(repo), cwd: home, home, readerDelayMs: 0 });
+  return runWithSlowReader({ args, stdin: writeEventIn(repo), cwd: home, home, readerDelayMs: 0 });
 }
 
 const HOOK = ["pack", "hook", "branch-protection"];
@@ -843,7 +846,16 @@ describe("branch-protection: arguments the hook did not read refuse the call", (
   it(
     "refuses before the event is read and the manifest is loaded",
     async () => {
-      const run = await runHookLine([...HOOK, "codex"], "feat/x", tmpDir("harness-pipe-unread-bare-"), "not json");
+      const home = tmpDir("harness-pipe-unread-bare-");
+      const run = await runWithSlowReader({
+        args: [...HOOK, "codex"],
+        stdin: "not json",
+        keepStdinOpen: true,
+        cwd: home,
+        home,
+        readerDelayMs: 0,
+      });
+      expect(run.hung).toBe(false);
       expect(run.code).toBe(2);
       expect(run.stdout.toString("utf8")).toBe("");
       expect(run.stderr.toString("utf8")).toBe(`${UNREAD_PREFIX}["codex"]${UNREAD_SUFFIX}`);
