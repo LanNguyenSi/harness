@@ -165,7 +165,9 @@ stderr, nothing on stdout, under either runtime. That is everything after a
 `--` (also one placed before `pack`, `hook` or `branch-protection`) and any
 stray word. No tool call is judged then, so a write on any branch is
 refused until the operator corrects the hook line. A `--` that leaves no
-argument unread changes nothing.
+argument unread changes nothing. The refusal comes before the manifest is
+read, so disabling the pack there does not lift it; correcting the hook line
+does.
 
 ## Configuration
 

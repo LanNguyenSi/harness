@@ -807,9 +807,9 @@ function homeWithPackManifest(): string {
   return home;
 }
 
-async function runHookLine(args: string[], branch: string, home: string): Promise<PipeRun> {
+async function runHookLine(args: string[], branch: string, home: string, stdin?: string): Promise<PipeRun> {
   const repo = protectedRepo(branch);
-  return runWithSlowReader({ args, stdin: writeEventIn(repo), cwd: home, home, readerDelayMs: 0 });
+  return runWithSlowReader({ args, stdin: stdin ?? writeEventIn(repo), cwd: home, home, readerDelayMs: 0 });
 }
 
 const HOOK = ["pack", "hook", "branch-protection"];
@@ -822,6 +822,8 @@ describe("branch-protection: arguments the hook did not read refuse the call", (
     ["`--` before branch-protection", ["pack", "hook", "--", "branch-protection", ...CODEX], CODEX],
     ["`--` before the options", [...HOOK, "--", ...CODEX], CODEX],
     ["a stray word", [...HOOK, "codex"], ["codex"]],
+    ["an empty argument", [...HOOK, ""], [""]],
+    ["unread arguments next to a read --runtime", [...HOOK, ...CODEX, "--", "--config", "/nowhere"], ["--config", "/nowhere"]],
     ["a dropped --cwd", [...HOOK, "--", "--cwd", "/nowhere"], ["--cwd", "/nowhere"]],
   ])(
     "%s: exit 2, the reason on stderr, on a protected and on an unprotected branch",
@@ -839,9 +841,9 @@ describe("branch-protection: arguments the hook did not read refuse the call", (
   );
 
   it(
-    "refuses before the manifest is loaded",
+    "refuses before the event is read and the manifest is loaded",
     async () => {
-      const run = await runHookLine([...HOOK, "codex"], "feat/x", tmpDir("harness-pipe-unread-bare-"));
+      const run = await runHookLine([...HOOK, "codex"], "feat/x", tmpDir("harness-pipe-unread-bare-"), "not json");
       expect(run.code).toBe(2);
       expect(run.stdout.toString("utf8")).toBe("");
       expect(run.stderr.toString("utf8")).toBe(`${UNREAD_PREFIX}["codex"]${UNREAD_SUFFIX}`);

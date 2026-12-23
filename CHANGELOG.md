@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- `harness pack hook branch-protection` now refuses, with exit 2 and one line on stderr, when the command line carries arguments it did not read: everything after a `--`, or a stray word. Before, it ran with default options, so `harness -- pack hook branch-protection --runtime codex` answered a Codex host with the Claude Code envelope and exit 0, which does not block there. Upgrade note: a hand-written hook line with a `--` before its options, or with a stray word, now blocks every matching tool call, on every branch, until the `--` or the word is removed. The lines `harness apply` writes carry neither. (61ce97a7)
+- `harness pack hook branch-protection` now refuses, with exit 2 and one line on stderr, when the command line carries arguments it did not read: everything after a `--`, or a stray word. Before, it ran with default options, so `harness -- pack hook branch-protection --runtime codex` answered a Codex host with the Claude Code envelope and exit 0, which does not block there. Upgrade note: a hand-written hook line with a `--` before its options, or with a stray word, now blocks every matching tool call, on every branch, until the `--` or the word is removed. The refusal comes before the manifest is read, so disabling the pack there does not lift it; correcting the hook line does. The lines `harness apply` writes carry neither. (61ce97a7)
 
 ## [2.2.0] - 2026-12-22
 
