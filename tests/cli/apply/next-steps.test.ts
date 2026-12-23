@@ -187,6 +187,95 @@ describe("formatNextSteps", () => {
     expect(formatNextSteps(base)).not.toContain("install --codex-config");
   });
 
+  const installCommand = "harness apply --runtime codex --install";
+  const userGlobal = "harness apply --target ~/.claude/settings.json --merge";
+  const projectScoped = "harness apply --target .claude/settings.local.json --merge";
+  it.each([
+    {
+      name: "codex, --config",
+      ctx: { runtime: "codex", configPath: "/m/harness.yaml" },
+      commands: [`${installCommand} --config /m/harness.yaml`],
+    },
+    {
+      name: "codex, --project",
+      ctx: { runtime: "codex", project: "my-app" },
+      commands: [`${installCommand} --project my-app`],
+    },
+    {
+      name: "codex, both, each needing quotes",
+      ctx: { runtime: "codex", configPath: "/m x/it's.yaml", project: "my app" },
+      commands: [`${installCommand} --config '/m x/it'\\''s.yaml' --project 'my app'`],
+    },
+    {
+      name: "codex, both next to --codex-config",
+      ctx: { runtime: "codex", codexInstallTarget: "/c.toml", configPath: "/m.yaml", project: "p" },
+      commands: [`${installCommand} --codex-config /c.toml --config /m.yaml --project p`],
+    },
+    {
+      // It selects no layer, but apply still puts it into a {project} memory path.
+      name: "codex, a project name with a separator",
+      ctx: { runtime: "codex", project: "a/b" },
+      commands: [`${installCommand} --project a/b`],
+    },
+    {
+      name: "codex, a project name with a direction mark, which selects its layer",
+      ctx: { runtime: "codex", project: "a\u200fb" },
+      commands: [`${installCommand} --project 'a\u200fb'`],
+    },
+    {
+      name: "claude-code, --config",
+      ctx: { configPath: "/m x/harness.yaml" },
+      commands: [
+        `${userGlobal} --config '/m x/harness.yaml'`,
+        `${projectScoped} --config '/m x/harness.yaml'`,
+      ],
+    },
+    {
+      name: "claude-code, --project",
+      ctx: { project: "my app" },
+      commands: [`${userGlobal} --project 'my app'`, `${projectScoped} --project 'my app'`],
+    },
+    {
+      name: "claude-code, both",
+      ctx: { configPath: "/m.yaml", project: "p" },
+      commands: [
+        `${userGlobal} --config /m.yaml --project p`,
+        `${projectScoped} --config /m.yaml --project p`,
+      ],
+    },
+  ] as const)("every printed apply command repeats the call's manifest options: $name", ({ ctx, commands }) => {
+    const s = formatNextSteps({ generatedSettingsPath: "/abs/settings.json", ...ctx });
+    const printed = s
+      .split("\n")
+      .filter((line) => line.includes("harness apply"))
+      .map((line) => line.slice(line.indexOf("harness apply")));
+    expect(printed).toEqual(commands);
+  });
+
+  it.each([
+    { name: "codex", ctx: { runtime: "codex" }, commands: [installCommand] },
+    {
+      name: "codex, --config",
+      ctx: { runtime: "codex", configPath: "/m.yaml" },
+      commands: [`${installCommand} --config /m.yaml`],
+    },
+    { name: "claude-code", ctx: {}, commands: [userGlobal, projectScoped] },
+  ] as const)(
+    "leaves out --project, and only that, exactly for a name with a control character (C0, DEL, C1): $name",
+    ({ ctx, commands }) => {
+      for (let code = 0; code <= 0x100; code++) {
+        const project = `a${String.fromCharCode(code)}b`;
+        const s = formatNextSteps({ generatedSettingsPath: "/abs/settings.json", ...ctx, project });
+        const isControl = code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+        const label = `U+${code.toString(16).padStart(4, "0")}`;
+        for (const command of commands) {
+          expect(s, label).toContain(isControl ? `${command}\n` : `${command} --project `);
+        }
+        expect(s.includes("--project"), label).toBe(!isControl);
+      }
+    },
+  );
+
   it("runtime opencode: no settings.json / --target recommendation, points at $OPENCODE_CONFIG / mcp-block-copy instead", () => {
     const s = formatNextSteps({
       generatedSettingsPath: "/abs/harness.generated/settings.json",

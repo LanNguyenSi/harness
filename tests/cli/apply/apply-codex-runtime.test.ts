@@ -2,6 +2,8 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parse as parseTomlForTest } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify as yamlStringify } from "yaml";
@@ -4820,5 +4822,92 @@ describe("apply --target spelled with `..` after a directory link (Claude side, 
 
     expect(fs.existsSync(path.join(tmpHome, "home", "a", "settings.json"))).toBe(true);
     expect(fs.existsSync(path.join(tmpHome, "dot", "a", "settings.json"))).toBe(false);
+  });
+});
+
+// The built binary, so a printed command can be pasted into a real shell from
+// another directory. Needs an up-to-date dist/ (`npm run build`).
+describe("apply next steps: the printed command acts on the manifest of the call", () => {
+  const mainJs = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../../dist/cli/main.js",
+  );
+
+  // Env built from scratch: HOME is the throwaway root, so the default
+  // manifest, state root and Codex config all live under it.
+  function shell(script: string, cwd: string): string {
+    const result = spawnSync(
+      "/bin/sh",
+      ["-c", `harness() { "$NODE" "$MAIN_JS" "$@"; }\n${script}`],
+      {
+        cwd,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { PATH: process.env["PATH"], HOME: tmpHome, NODE: process.execPath, MAIN_JS: mainJs },
+      },
+    );
+    expect(result.stderr).not.toContain("harness:");
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  }
+
+  function writeDefaultManifestWithoutPack(): void {
+    const home = path.join(tmpHome, ".harness");
+    fs.mkdirSync(home);
+    fs.renameSync(writeManifestWithPack([]), path.join(home, "harness.yaml"));
+  }
+
+  const installLine = (out: string): string =>
+    out.split("\n").find((line) => line.includes("harness apply --runtime codex --install"))!;
+
+  it("installs the second manifest and its project layer when pasted from another directory", () => {
+    writeDefaultManifestWithoutPack();
+    const layerDir = path.join(tmpHome, ".harness", "projects", "my-app");
+    fs.mkdirSync(layerDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(layerDir, "harness.overrides.yaml"),
+      yamlStringify({
+        hooks: [
+          {
+            name: "from-project-layer",
+            event: "UserPromptSubmit",
+            command: "/usr/bin/true",
+            blocking: false,
+            budget_ms: 1000,
+          },
+        ],
+      }),
+    );
+    const callDir = path.join(tmpHome, "call dir");
+    fs.mkdirSync(callDir);
+    fs.renameSync(writeManifestWithPack(), path.join(callDir, "harness.yaml"));
+    const elsewhere = path.join(tmpHome, "elsewhere");
+    fs.mkdirSync(elsewhere);
+
+    const out = shell("harness apply --config harness.yaml --project my-app --runtime codex", callDir);
+    shell(installLine(out), elsewhere);
+
+    const installed = fs.readFileSync(path.join(tmpHome, ".codex", "config.toml"), "utf8");
+    expect(installed).toContain("pack hook branch-protection");
+    expect(installed).toContain("/usr/bin/true");
+  });
+
+  // apply writes its state beside the path as given, so the target of the
+  // link would send the pasted command to another state directory.
+  it("a manifest reached through a symlink is printed by the path of the link", () => {
+    const real = path.join(tmpHome, "real");
+    const linked = path.join(tmpHome, "linked");
+    fs.mkdirSync(real);
+    fs.mkdirSync(linked);
+    fs.renameSync(writeManifestWithPack(), path.join(real, "harness.yaml"));
+    fs.symlinkSync(path.join(real, "harness.yaml"), path.join(linked, "harness.yaml"));
+    const out = shell("harness apply --config linked/harness.yaml --runtime codex", tmpHome);
+    expect(installLine(out)).toMatch(/ --config \S*\/linked\/harness\.yaml$/);
+  });
+
+  it("an empty --config, which apply reads as the default manifest, is not printed", () => {
+    writeDefaultManifestWithoutPack();
+    const out = shell("harness apply --config '' --runtime codex", tmpHome);
+    expect(installLine(out).trim()).toBe("harness apply --runtime codex --install");
   });
 });

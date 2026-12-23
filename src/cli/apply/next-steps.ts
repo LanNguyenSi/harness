@@ -24,8 +24,10 @@
 // generate-opencode-config.ts's HEADER) instead of inventing new wording,
 // so the two stay consistent if the banners change.
 
+import { sanitizeProjectForDisplay } from "../../io/project-name.js";
 import type { Runtime } from "../../policy-packs/index.js";
 import { CODEX_INSTALL_COMMAND, codexConfigFlag } from "../gate/codex-snapshot.js";
+import { shellQuote } from "../shell-quote.js";
 
 export interface NextStepsContext {
   /** Set when --target was passed and the target file was actually written. */
@@ -62,6 +64,19 @@ export interface NextStepsContext {
    */
   codexInstallTarget?: string;
   /**
+   * The manifest the call named with `--config`, already made absolute by
+   * the caller. Every printed `harness apply` command repeats it
+   * (shell-quoted), so a pasted command does not load the default manifest.
+   * Absent when the call named none.
+   */
+  configPath?: string;
+  /**
+   * The name the call passed to `--project`, as given. Repeated like
+   * `configPath`, except for a name with control characters: it selects no
+   * layer, and printing it would send them to the terminal.
+   */
+  project?: string;
+  /**
    * Path of harness.generated/opencode/opencode.json. Only read when
    * `runtime === "opencode"`; falls back to the relative path (matching
    * the wording `harness apply --help` already uses) when omitted.
@@ -84,6 +99,14 @@ export interface NextStepsContext {
     /** Present only when `written` is true and a backup was made. */
     backupPath?: string;
   };
+}
+
+/** The call's `--config` and `--project`, for a command that has to load the
+ * same manifest as the call did. */
+function manifestFlags(ctx: NextStepsContext): string {
+  const config = ctx.configPath === undefined ? "" : ` --config ${shellQuote(ctx.configPath)}`;
+  const project = ctx.project === undefined || sanitizeProjectForDisplay(ctx.project) !== ctx.project ? "" : ` --project ${shellQuote(ctx.project)}`;
+  return `${config}${project}`;
 }
 
 function formatCodexNextSteps(ctx: NextStepsContext): string {
@@ -119,7 +142,7 @@ function formatCodexNextSteps(ctx: NextStepsContext): string {
       `  ${configPath}`,
       "",
       `Install the harness-managed hook block into ${ctx.codexInstallTarget}:`,
-      `  ${CODEX_INSTALL_COMMAND}${codexConfigFlag(ctx.codexInstallTarget, "--codex-config")}`,
+      `  ${CODEX_INSTALL_COMMAND}${codexConfigFlag(ctx.codexInstallTarget, "--codex-config")}${manifestFlags(ctx)}`,
       "",
     ].join("\n");
   }
@@ -129,7 +152,7 @@ function formatCodexNextSteps(ctx: NextStepsContext): string {
     `  ${configPath}`,
     "",
     "Install the harness-managed hook block into ~/.codex/config.toml:",
-    `  ${CODEX_INSTALL_COMMAND}`,
+    `  ${CODEX_INSTALL_COMMAND}${manifestFlags(ctx)}`,
     "",
     "Override the install path with --codex-config <path>.",
     "",
@@ -194,15 +217,16 @@ export function formatNextSteps(ctx: NextStepsContext): string {
     ctx.anyChanged === false
       ? "Generated manifest is already up to date."
       : "Generated files written. Nothing is wired into Claude Code yet.";
+  const flags = manifestFlags(ctx);
   return [
     "",
     lede,
     "",
     "Recommended next step (wires into your user-global Claude settings):",
-    `  harness apply --target ~/.claude/settings.json --merge`,
+    `  harness apply --target ~/.claude/settings.json --merge${flags}`,
     "",
     "Alternatives:",
-    `  • Project-scoped:  harness apply --target .claude/settings.local.json --merge`,
+    `  • Project-scoped:  harness apply --target .claude/settings.local.json --merge${flags}`,
     `  • One-shot only:   claude -p "..." --settings ${ctx.generatedSettingsPath}`,
     "",
   ].join("\n");

@@ -302,6 +302,9 @@ describe("apply's next-steps hint, through the CLI", () => {
     return manifestPath;
   }
 
+  /** The printed command also repeats the `--config` of the call. */
+  const manifestFlag = (): string => ` --config ${path.join(tmp, "harness.yaml")}`;
+
   async function applyOutput(extra: string[]): Promise<string> {
     const manifestPath = writeApplyManifest();
     let out = "";
@@ -320,14 +323,14 @@ describe("apply's next-steps hint, through the CLI", () => {
   it("--codex-config with a space, no --install: the printed install command repeats it, shell-quoted", async () => {
     const out = await applyOutput(["--codex-config", spaced]);
     expect(out).toContain(`Install the harness-managed hook block into ${spaced}:`);
-    expect(out).toContain(`  ${INSTALL} --codex-config ${spacedWord}\n`);
+    expect(out).toContain(`  ${INSTALL} --codex-config ${spacedWord}${manifestFlag()}\n`);
     expect(out).not.toContain("~/.codex/config.toml");
   });
 
   it("no --codex-config: the default text, bare command", async () => {
     const out = await applyOutput([]);
     expect(out).toContain("Install the harness-managed hook block into ~/.codex/config.toml:");
-    expect(out).toContain(`  ${INSTALL}\n`);
+    expect(out).toContain(`  ${INSTALL}${manifestFlag()}\n`);
     expect(out).not.toContain(`${INSTALL} --codex-config`);
   });
 
@@ -371,7 +374,7 @@ describe("apply's next-steps hint, through the CLI", () => {
     ])("%s: the sentence and the command name the file --install writes", async (_title, typed, printed, written) => {
       const out = await applyOutput(["--codex-config", typed()]);
       expect(out).toContain(`Install the harness-managed hook block into ${printed()}:`);
-      expect(out).toContain(`  ${INSTALL} --codex-config ${printed()}\n`);
+      expect(out).toContain(`  ${INSTALL} --codex-config ${printed()}${manifestFlag()}\n`);
       expect(fs.existsSync(written())).toBe(false);
 
       await applyOutput(["--install", "--codex-config", typed()]);
