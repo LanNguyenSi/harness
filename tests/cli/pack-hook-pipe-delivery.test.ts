@@ -87,6 +87,8 @@ async function runWithSlowReader(opts: {
    * by shell), so a write past that size of a file fails with EFBIG.
    */
   fileSizeLimit?: number;
+  /** Remove `cwd` before the child starts in it, so `process.cwd()` throws there. */
+  removeCwd?: boolean;
   extraEnv?: Record<string, string>;
   cwd: string;
   home: string;
@@ -113,6 +115,9 @@ async function runWithSlowReader(opts: {
   const argv = [process.execPath, ...nodeArgs, MAIN_JS, ...opts.args];
   if (opts.fileSizeLimit !== undefined) {
     argv.unshift("/bin/sh", "-c", `ulimit -f ${opts.fileSizeLimit} && exec "$0" "$@"`);
+  }
+  if (opts.removeCwd === true) {
+    argv.unshift("/bin/sh", "-c", 'rmdir "$PWD" && exec "$0" "$@"');
   }
   const child = spawn(argv[0] as string, argv.slice(1), {
     cwd: opts.cwd,
@@ -1072,6 +1077,143 @@ describe("branch-protection: an empty path option refuses the call", () => {
       expect(run.code).toBe(2);
       expect(run.stdout.toString("utf8")).toBe("");
       expect(run.stderr.toString("utf8")).toBe(emptyLine(flag));
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// A line the command-line parser rejects never reaches the hook's action. A
+// host reads a usage error's 64 as an allow, so every `pack hook` call that
+// fails ends with 2 and says so after the parser's own line.
+const HOOK_CALL_FAILED =
+  "harness pack hook: BLOCK: the hook did not finish (see above), so no tool call is judged " +
+  "and every one is refused. Ask the operator to correct the hook line, or the cause of the error above.\n";
+
+const unknownOption = (name: string): string => `error: unknown option '${name}'\n`;
+const missingValue = (flags: string): string => `error: option '${flags}' argument missing\n`;
+
+describe("branch-protection: a hook line the parser rejects refuses the call", () => {
+  it.each<[string, string[], string]>([
+    ["an unknown option", [...HOOK, "--bogus"], unknownOption("--bogus")],
+    ["an unknown option under codex", [...HOOK, ...CODEX, "--bogus"], unknownOption("--bogus")],
+    ["--config without a value", [...HOOK, "--config"], missingValue("--config <path>")],
+    ["--cwd without a value", [...HOOK, "--cwd"], missingValue("--cwd <path>")],
+    ["--project without a value", [...HOOK, "--project"], missingValue("--project <name>")],
+    ["--runtime without a value", [...HOOK, "--runtime"], missingValue("--runtime <name>")],
+    ["an empty --config next to an unknown option", [...HOOK, "--config", "", "--bogus"], unknownOption("--bogus")],
+    ["an unknown option before pack", ["--bogus", ...HOOK], unknownOption("--bogus")],
+    ["a value before pack that names a pack subcommand", ["--project", "reseed", ...HOOK], unknownOption("--project")],
+    ["an unknown option before hook", ["pack", "--bogus", "hook", "branch-protection"], unknownOption("--bogus")],
+    [
+      "an unknown option before branch-protection",
+      ["pack", "hook", "--bogus", "branch-protection"],
+      unknownOption("--bogus"),
+    ],
+    ["an unknown subcommand", ["pack", "hook", "nosuch"], "error: unknown command 'nosuch'\n"],
+    ["an option with a value before pack", ["--config", "/p", ...HOOK], unknownOption("--config")],
+    ["an option with a value before hook", ["pack", ...CODEX, "hook", "branch-protection"], unknownOption("--runtime")],
+    ["--config with a value before hook", ["pack", "--config", "/p", "hook", "branch-protection"], unknownOption("--config")],
+    ["an empty argument before pack", ["", ...HOOK], "error: unknown command ''\n"],
+  ])(
+    "%s: exit 2, the reason on stderr, on a protected and on an unprotected branch",
+    async (_name, args, parserLine) => {
+      const home = homeWithPackManifest();
+      for (const branch of ["master", "feat/x"]) {
+        const run = await runHookLine(args, branch, home);
+        expect(run.hung).toBe(false);
+        expect(run.code).toBe(2);
+        expect(run.stdout.toString("utf8")).toBe("");
+        expect(run.stderr.toString("utf8")).toBe(`${parserLine}${HOOK_CALL_FAILED}`);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each<[string, string[]]>([
+    ["both words as a name and an option value of add mcp", ["add", "mcp", "pack", "--command", "hook", "--bogus"]],
+    ["both words as arguments of apply", ["apply", "pack", "hook"]],
+    ["both words after another pack subcommand", ["pack", "add", "hook", "--bogus"]],
+  ])(
+    "%s: a failing call of another command keeps exit 64",
+    async (_name, args) => {
+      const run = await runHookLine(args, "feat/x", homeWithPackManifest());
+      expect(run.code).toBe(64);
+      expect(run.stderr.toString("utf8")).not.toContain("harness pack hook: BLOCK");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "an unexpected error of the hook ends with 2 as well, not with 70",
+    async () => {
+      const home = homeWithPackManifest();
+      const run = await runWithSlowReader({
+        args: HOOK,
+        stdin: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: {} }),
+        cwd: tmpDir("harness-pipe-removed-cwd-"),
+        removeCwd: true,
+        home,
+        readerDelayMs: 0,
+      });
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      const text = run.stderr.toString("utf8");
+      expect(text).toContain("uv_cwd");
+      expect(text.endsWith(HOOK_CALL_FAILED)).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "`pack hook` without a subcommand: exit 2, the help block and the refusal on stderr",
+    async () => {
+      const run = await runHookLine(["pack", "hook"], "feat/x", homeWithPackManifest());
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      const text = run.stderr.toString("utf8");
+      expect(text.startsWith("Usage: harness pack hook ")).toBe(true);
+      expect(text.endsWith(HOOK_CALL_FAILED)).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the parser's line escaped",
+    async () => {
+      const run = await runHookLine([...HOOK, "--a\n\u001bb"], "feat/x", homeWithPackManifest());
+      expect(run.code).toBe(2);
+      expect(run.stderr.toString("utf8")).toBe(`${unknownOption("--a\\u000A\\u001Bb")}${HOOK_CALL_FAILED}`);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses before the event is read and the manifest is loaded",
+    async () => {
+      const home = tmpDir("harness-pipe-rejected-bare-");
+      const run = await runWithSlowReader({
+        args: [...HOOK, "--bogus"],
+        stdin: "not json",
+        keepStdinOpen: true,
+        cwd: home,
+        home,
+        readerDelayMs: 0,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      expect(run.stderr.toString("utf8")).toBe(`${unknownOption("--bogus")}${HOOK_CALL_FAILED}`);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each(["--help", "--version"])(
+    "%s on the hook line still prints and ends with 0",
+    async (flag) => {
+      const run = await runHookLine([...HOOK, flag], "master", homeWithPackManifest());
+      expect(run.code).toBe(0);
+      expect(run.stdout.toString("utf8")).not.toBe("");
+      expect(run.stderr.toString("utf8")).toBe("");
     },
     TEST_TIMEOUT_MS,
   );

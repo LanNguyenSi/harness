@@ -119,10 +119,40 @@ export function buildProgram(opts: RunOptions = {}): Command {
   return program;
 }
 
+// A host runs `pack hook ...` before a tool call and reads only exit 2 as a
+// block: any other non-zero code lets the call run. The value of an option the
+// parser rejects is unknown, so the call is recognised by the registered command
+// names: the first argument that names a command of the program is `pack`, and
+// the first later one that names a command of `pack` is `hook`.
+function isPackHookCall(program: Command, argv: readonly string[]): boolean {
+  const named = (parent: Command, arg: string): Command | undefined =>
+    parent.commands.find((c) => c.name() === arg || c.aliases().includes(arg));
+  const at = argv.findIndex((arg) => named(program, arg) !== undefined);
+  const top = named(program, argv[at] ?? "");
+  if (top?.name() !== "pack") return false;
+  const sub = argv.slice(at + 1).find((arg) => named(top, arg) !== undefined);
+  return named(top, sub ?? "")?.name() === "hook";
+}
+
+const HOOK_CALL_FAILED =
+  "harness pack hook: BLOCK: the hook did not finish (see above), so no tool call is judged " +
+  "and every one is refused. Ask the operator to correct the hook line, or the cause of the error above.\n";
+
 export async function run(opts: RunOptions = {}): Promise<number> {
   const argv = opts.argv ?? process.argv.slice(2);
   const stderr = opts.stderr ?? ((s: string) => process.stderr.write(s));
   const program = buildProgram(opts);
+  const code = await parseAndReport(program, argv, stderr);
+  if (code === 0 || code === 2 || !isPackHookCall(program, argv)) return code;
+  stderr(HOOK_CALL_FAILED);
+  return 2;
+}
+
+async function parseAndReport(
+  program: Command,
+  argv: string[],
+  stderr: (s: string) => void,
+): Promise<number> {
   try {
     await program.parseAsync(argv, { from: "user" });
     return 0;
