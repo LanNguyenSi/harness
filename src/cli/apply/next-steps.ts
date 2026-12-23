@@ -24,6 +24,7 @@
 // generate-opencode-config.ts's HEADER) instead of inventing new wording,
 // so the two stay consistent if the banners change.
 
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { sanitizeProjectForDisplay } from "../../io/project-name.js";
 import type { Runtime } from "../../policy-packs/index.js";
 import { CODEX_INSTALL_COMMAND, codexConfigFlag } from "../gate/codex-snapshot.js";
@@ -67,13 +68,15 @@ export interface NextStepsContext {
    * The manifest the call named with `--config`, already made absolute by
    * the caller. Every printed `harness apply` command repeats it
    * (shell-quoted), so a pasted command does not load the default manifest.
-   * Absent when the call named none.
+   * A path with control characters is shown escaped instead, and no command
+   * is printed for it. Absent when the call named none.
    */
   configPath?: string;
   /**
    * The name the call passed to `--project`, as given. Repeated like
-   * `configPath`, except for a name with control characters: it selects no
-   * layer, and printing it would send them to the terminal.
+   * `configPath`. A name with a C0, DEL or C1 character is left out: it
+   * selects no layer. A name with a direction mark or a line separator does
+   * select one, so it is shown escaped and no command is printed.
    */
   project?: string;
   /**
@@ -101,12 +104,68 @@ export interface NextStepsContext {
   };
 }
 
+/** True when the terminal shows `text` as it is: no control character. A
+ * command holding one cannot be printed, since its escaped form would name
+ * something else. */
+function isPrintable(text: string): boolean {
+  return escapeControlCharsForDisplay(text) === text;
+}
+
+/** The name a command has to carry as `--project`: none when the call gave
+ * none, or one with a C0, DEL or C1 character, which apply rejects. */
+function carriedProject(project: string | undefined): string | undefined {
+  return project === undefined || sanitizeProjectForDisplay(project) !== project ? undefined : project;
+}
+
 /** The call's `--config` and `--project`, for a command that has to load the
  * same manifest as the call did. */
-function manifestFlags(ctx: NextStepsContext): string {
+function manifestFlags(ctx: Pick<NextStepsContext, "configPath" | "project">): string {
   const config = ctx.configPath === undefined ? "" : ` --config ${shellQuote(ctx.configPath)}`;
-  const project = ctx.project === undefined || sanitizeProjectForDisplay(ctx.project) !== ctx.project ? "" : ` --project ${shellQuote(ctx.project)}`;
+  const name = carriedProject(ctx.project);
+  const project = name === undefined ? "" : ` --project ${shellQuote(name)}`;
   return `${config}${project}`;
+}
+
+/** What stands where a command would: the values of the call that keep it from
+ * being printed (escaped), and how to run it by hand. Null when every value
+ * that the command carries is printable. */
+function commandRefusedNote(
+  values: ReadonlyArray<readonly [flag: string, value: string | undefined]>,
+  added: string,
+): string | null {
+  const unprintable = values.flatMap(([flag, value]) =>
+    value === undefined || isPrintable(value) ? [] : [`${flag} ${escapeControlCharsForDisplay(value)}`],
+  );
+  if (unprintable.length === 0) return null;
+  return `No command is printed, because of control characters in ${unprintable.join(" and ")}. Run this apply call again with ${added} added.`;
+}
+
+/** The installer's backtick-quoted install command, with the `--codex-config`
+ * word `shellQuote` gave it when the call named a config. */
+const REFUSAL_COMMAND = new RegExp(
+  `\`${CODEX_INSTALL_COMMAND}( --codex-config (?:'[^']*'|\\\\'|[A-Za-z0-9_@+:,./-])+)?\``,
+  "g",
+);
+
+/**
+ * An installer refusal reached through apply, with the call's `--config` and
+ * `--project` added to its re-run command, and every control character
+ * escaped. When the command would need a value with control characters, it is
+ * replaced by the values, escaped, so nothing ready to paste names another
+ * file. `message` is one line: any line break in it comes from a value.
+ */
+export function nameManifestInRefusal(
+  message: string,
+  call: Pick<NextStepsContext, "configPath" | "project">,
+): string {
+  const flags = manifestFlags(call);
+  const named = message.replace(REFUSAL_COMMAND, (_match, codexFlag: string | undefined) => {
+    const options = `${codexFlag ?? ""}${flags}`;
+    return isPrintable(options)
+      ? `\`${CODEX_INSTALL_COMMAND}${options}\``
+      : `the same apply call (no command is printed, because of control characters in:${options})`;
+  });
+  return escapeControlCharsForDisplay(named);
 }
 
 function formatCodexNextSteps(ctx: NextStepsContext): string {
@@ -118,12 +177,13 @@ function formatCodexNextSteps(ctx: NextStepsContext): string {
     // (task dd7a3f23) and also wrong for a no-op install (config already
     // current: still nothing to claim was written).
     const { configPath: installedPath, written, backupPath } = ctx.codexInstall;
+    const shownPath = escapeControlCharsForDisplay(installedPath);
     const lede = written
-      ? `Installed the harness-managed hook block into ${installedPath}.`
-      : `${installedPath} already has the harness-managed hook block. Nothing written.`;
+      ? `Installed the harness-managed hook block into ${shownPath}.`
+      : `${shownPath} already has the harness-managed hook block. Nothing written.`;
     const lines = ["", lede];
     if (written && backupPath) {
-      lines.push(`  backup: ${backupPath}`);
+      lines.push(`  backup: ${escapeControlCharsForDisplay(backupPath)}`);
     }
     lines.push("");
     return lines.join("\n");
@@ -135,24 +195,34 @@ function formatCodexNextSteps(ctx: NextStepsContext): string {
   // Mirrors generate-codex-config.ts's HEADER banner ("Install into
   // ~/.codex/config.toml with: harness apply --runtime codex --install"),
   // the same text `--codex-config <path>`'s --help already documents.
-  if (ctx.codexInstallTarget !== undefined) {
+  const target = ctx.codexInstallTarget;
+  const command =
+    commandRefusedNote(
+      [
+        ["--codex-config", target],
+        ["--config", ctx.configPath],
+        ["--project", carriedProject(ctx.project)],
+      ],
+      "`--runtime codex --install`",
+    ) ?? `${CODEX_INSTALL_COMMAND}${codexConfigFlag(target ?? null, "--codex-config")}${manifestFlags(ctx)}`;
+  if (target !== undefined) {
     return [
       "",
       lede,
-      `  ${configPath}`,
+      `  ${escapeControlCharsForDisplay(configPath)}`,
       "",
-      `Install the harness-managed hook block into ${ctx.codexInstallTarget}:`,
-      `  ${CODEX_INSTALL_COMMAND}${codexConfigFlag(ctx.codexInstallTarget, "--codex-config")}${manifestFlags(ctx)}`,
+      `Install the harness-managed hook block into ${escapeControlCharsForDisplay(target)}:`,
+      `  ${command}`,
       "",
     ].join("\n");
   }
   return [
     "",
     lede,
-    `  ${configPath}`,
+    `  ${escapeControlCharsForDisplay(configPath)}`,
     "",
     "Install the harness-managed hook block into ~/.codex/config.toml:",
-    `  ${CODEX_INSTALL_COMMAND}${manifestFlags(ctx)}`,
+    `  ${command}`,
     "",
     "Override the install path with --codex-config <path>.",
     "",
@@ -169,13 +239,14 @@ function formatOpencodeNextSteps(ctx: NextStepsContext): string {
   // installs this file automatically, so wiring it in is an operator
   // action, either point $OPENCODE_CONFIG at it or copy the "mcp" block
   // into an existing opencode.json / opencode.jsonc.
+  const shownPath = escapeControlCharsForDisplay(configPath);
   return [
     "",
     lede,
-    `  ${configPath}`,
+    `  ${shownPath}`,
     "",
     "harness does not install this file automatically. Wire it in yourself, either:",
-    `  • point $OPENCODE_CONFIG at ${configPath}, or`,
+    `  • point $OPENCODE_CONFIG at ${shownPath}, or`,
     `  • copy the "mcp" block into your own opencode.json / opencode.jsonc`,
     "",
   ].join("\n");
@@ -196,10 +267,13 @@ export function formatNextSteps(ctx: NextStepsContext): string {
     // path. For non-canonical targets (e.g. /tmp/foo.json), a bare
     // `claude -p` would silently skip the file and the verify would
     // misleadingly succeed.
+    const shownTarget = escapeControlCharsForDisplay(ctx.targetPath);
     return [
       "",
-      `wired into ${ctx.targetPath}`,
-      `verify: claude -p "say hi" --settings ${ctx.targetPath} --output-format stream-json --include-hook-events`,
+      `wired into ${shownTarget}`,
+      isPrintable(ctx.targetPath)
+        ? `verify: claude -p "say hi" --settings ${ctx.targetPath} --output-format stream-json --include-hook-events`
+        : "verify: no command is printed, because the target path has control characters.",
       "",
     ].join("\n");
   }
@@ -217,17 +291,28 @@ export function formatNextSteps(ctx: NextStepsContext): string {
     ctx.anyChanged === false
       ? "Generated manifest is already up to date."
       : "Generated files written. Nothing is wired into Claude Code yet.";
-  const flags = manifestFlags(ctx);
+  const applyWith = (added: string): string =>
+    commandRefusedNote(
+      [
+        ["--config", ctx.configPath],
+        ["--project", carriedProject(ctx.project)],
+      ],
+      `\`${added}\``,
+    ) ??
+    `harness apply ${added}${manifestFlags(ctx)}`;
+  const oneShot = isPrintable(ctx.generatedSettingsPath)
+    ? `claude -p "..." --settings ${ctx.generatedSettingsPath}`
+    : `no command is printed, because of control characters in ${escapeControlCharsForDisplay(ctx.generatedSettingsPath)}`;
   return [
     "",
     lede,
     "",
     "Recommended next step (wires into your user-global Claude settings):",
-    `  harness apply --target ~/.claude/settings.json --merge${flags}`,
+    `  ${applyWith("--target ~/.claude/settings.json --merge")}`,
     "",
     "Alternatives:",
-    `  • Project-scoped:  harness apply --target .claude/settings.local.json --merge${flags}`,
-    `  • One-shot only:   claude -p "..." --settings ${ctx.generatedSettingsPath}`,
+    `  • Project-scoped:  ${applyWith("--target .claude/settings.local.json --merge")}`,
+    `  • One-shot only:   ${oneShot}`,
     "",
   ].join("\n");
 }

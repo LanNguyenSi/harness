@@ -17,6 +17,7 @@ import {
 import { isRuntime, KNOWN_RUNTIMES, type Runtime } from "../policy-packs/index.js";
 import { exportManifest } from "./export.js";
 import { resolveCodexConfigPath } from "./apply/apply.js";
+import { nameManifestInRefusal } from "./apply/next-steps.js";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { detect as detectInit } from "./init/detect.js";
 import { init, isTemplate, KNOWN_TEMPLATES } from "./init/index.js";
@@ -537,15 +538,25 @@ export function registerSetupGroup(
           });
         } catch (err) {
           for (const w of jsonBuffered) stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
-          if (err instanceof CodexInstallRefusalError && options.json) {
-            stdout(
-              `${JSON.stringify(
-                { outcome: "codex-install-refuse", configPath: err.configPath, error: err.message },
-                null,
-                2,
-              )}\n`,
-            );
-            throw new HarnessExitError("", EX_FAIL);
+          if (err instanceof CodexInstallRefusalError) {
+            // The refusal's re-run command loads the manifest this call
+            // loaded, and no control character of a path reaches the terminal.
+            const call = {
+              ...(options.config !== undefined ? { configPath: path.resolve(options.config) } : {}),
+              ...(options.project !== undefined ? { project: options.project } : {}),
+            };
+            if (options.json) {
+              const error = nameManifestInRefusal(err.message, call);
+              stdout(
+                `${JSON.stringify(
+                  { outcome: "codex-install-refuse", configPath: err.configPath, error },
+                  null,
+                  2,
+                )}\n`,
+              );
+              throw new HarnessExitError("", EX_FAIL);
+            }
+            throw new CodexInstallRefusalError(nameManifestInRefusal(err.message, call), err.configPath);
           }
           throw err;
         }

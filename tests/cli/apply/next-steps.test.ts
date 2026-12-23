@@ -218,11 +218,6 @@ describe("formatNextSteps", () => {
       commands: [`${installCommand} --project a/b`],
     },
     {
-      name: "codex, a project name with a direction mark, which selects its layer",
-      ctx: { runtime: "codex", project: "a\u200fb" },
-      commands: [`${installCommand} --project 'a\u200fb'`],
-    },
-    {
       name: "claude-code, --config",
       ctx: { configPath: "/m x/harness.yaml" },
       commands: [
@@ -275,6 +270,78 @@ describe("formatNextSteps", () => {
       }
     },
   );
+
+  const RUN_AGAIN = "Run this apply call again with";
+  it.each([
+    {
+      name: "codex, --config",
+      ctx: { runtime: "codex", configPath: "/m\u001bn/h.yaml" },
+      shown: [`--config /m\\u001Bn/h.yaml. ${RUN_AGAIN} \`--runtime codex --install\` added.`],
+    },
+    {
+      name: "codex, --codex-config",
+      ctx: { runtime: "codex", codexInstallTarget: "/c\nd.toml", configPath: "/m.yaml" },
+      shown: ["into /c\\u000Ad.toml:", "control characters in --codex-config /c\\u000Ad.toml."],
+    },
+    {
+      name: "claude-code, --config",
+      ctx: { configPath: "/m\u009bn/h.yaml" },
+      shown: [
+        `--config /m\\u009Bn/h.yaml. ${RUN_AGAIN} \`--target ~/.claude/settings.json --merge\` added.`,
+        `${RUN_AGAIN} \`--target .claude/settings.local.json --merge\` added.`,
+      ],
+    },
+    {
+      name: "codex, --project with a direction mark",
+      ctx: { runtime: "codex", project: "a\u200fb" },
+      shown: [`--project a\\u200Fb. ${RUN_AGAIN} \`--runtime codex --install\` added.`],
+    },
+    {
+      name: "claude-code, --project with a line separator",
+      ctx: { project: "a\u2028b" },
+      shown: [
+        `--project a\\u2028b. ${RUN_AGAIN} \`--target ~/.claude/settings.json --merge\` added.`,
+        `${RUN_AGAIN} \`--target .claude/settings.local.json --merge\` added.`,
+      ],
+    },
+    {
+      name: "two values in one call",
+      ctx: { runtime: "codex", codexInstallTarget: "/c\u001b.toml", project: "a\u200fb" },
+      shown: ["control characters in --codex-config /c\\u001B.toml and --project a\\u200Fb."],
+    },
+  ] as const)(
+    "a value with control characters is shown escaped and gets no command: $name",
+    ({ ctx, shown }) => {
+      const s = formatNextSteps({ generatedSettingsPath: "/abs/settings.json", ...ctx });
+      for (const text of shown) expect(s).toContain(text);
+      expect(s).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u009b\u200f\u2028]/);
+      expect(s).not.toMatch(/harness apply (--runtime|--target)/);
+    },
+  );
+
+  it.each([
+    { name: "generated settings", ctx: { generatedSettingsPath: "/g\u001b/settings.json" } },
+    { name: "target", ctx: { targetPath: "/t\u001b/settings.json" } },
+    { name: "codex generated config", ctx: { runtime: "codex", codexConfigPath: "/g\u001b/config.toml" } },
+    {
+      name: "codex generated config, next to a named --codex-config",
+      ctx: { runtime: "codex", codexInstallTarget: "/c.toml", codexConfigPath: "/g\u001b/config.toml" },
+    },
+    { name: "opencode generated config", ctx: { runtime: "opencode", opencodeConfigPath: "/g\u001b/o.json" } },
+    {
+      name: "installed config and backup",
+      ctx: { runtime: "codex", codexInstall: { configPath: "/c\u001b", written: true, backupPath: "/b\u001b" } },
+    },
+    {
+      name: "installed config, nothing written",
+      ctx: { runtime: "codex", codexInstall: { configPath: "/c\u001b", written: false } },
+    },
+  ] as const)("no printed path carries a raw control character: $name", ({ ctx }) => {
+    const s = formatNextSteps({ generatedSettingsPath: "/abs/settings.json", ...ctx });
+    expect(s).toContain("\\u001B");
+    expect(s).not.toContain("\u001b");
+    expect(s).not.toMatch(/claude -p .*u001B/);
+  });
 
   it("runtime opencode: no settings.json / --target recommendation, points at $OPENCODE_CONFIG / mcp-block-copy instead", () => {
     const s = formatNextSteps({
