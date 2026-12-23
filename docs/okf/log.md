@@ -4,6 +4,7 @@
 
 ## 2026-12-23
 
+- 2026-12-23T17:10:33Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after a branch-protection hook line that the command-line parser rejects, or that fails with an unexpected error, ends with exit `2`. The block contract on the parity page and the claims of the ledger page hold; two citations into the pack page moved by one line on the kill-switch page.
 - 2026-12-23T16:08:59Z, re-stamp of `gate-kill-switch.md`, `codex-adapter-parity-gaps.md` after every command refuses unread arguments and empty path options at one place, before its action. `gate` refuses as before and the branch-protection hook keeps exit `2`; no claim changed.
 - 2026-12-23T13:21:10Z, re-stamp of `gate-kill-switch.md` after the refusal of `harness apply --runtime codex --install` and the next steps carry the call's options or show an unprintable value escaped; read against `src/cli/apply/next-steps.ts` and the branch-protection page.
 - 2026-12-23T12:42:34Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after `harness apply` and the branch-protection hook refuse an empty path option and the memory index checks the project name. The parity page names the hook's refusal; two line citations moved on the kill-switch page, the ledger page only follows its sources.

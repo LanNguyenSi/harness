@@ -3,7 +3,7 @@ type: runbook
 title: "Kill switch: harness gate disable / enable"
 description: "harness's shipped operator kill switch: `harness gate disable` / `harness gate enable` edit the live runtime config with a reversible snapshot, `~/.claude/settings.json` for Claude Code (matching hook groups are removed) and, with `--runtime codex`, the harness-managed hook block of `~/.codex/config.toml` (a matching unit is neutralised in place so every other hook keeps its position and its trust); when to use it, exact flags, what is written, how restore works, hooks without a matcher, and the recovery recipes."
 tags: [runbook, gate-disable, kill-switch, operator]
-timestamp: 2026-12-23T16:08:59Z
+timestamp: 2026-12-23T17:10:33Z
 sources:
   - src/cli/gate/disable.ts
   - src/cli/gate/enable.ts
@@ -92,7 +92,7 @@ The matcher is a literal substring of the hook group's `matcher`, so a group WIT
 branch-protection is the shipped gate the kill switch was written for: it asks git for the branch on every call and keeps no ledger tag, session state or override marker, and it never yielded to the removed pause. Its hook matches only `Write|Edit` on Claude Code and `apply_patch` on Codex (`src/policy-packs/builtin/branch-protection.ts:71-72#"PRE_TOOL_USE_MATCH_CODEX"`), so reach for the gate when the edit itself is refused.
 
 - Claude Code: `harness gate disable` (list), `harness gate disable --matcher 'Write|Edit'` (quoted: an unquoted `|` is a shell pipe), do the edit, `harness gate enable`.
-- Codex: `harness gate disable --runtime codex --matcher apply_patch`, do the edit, `harness gate enable --runtime codex`; see the pack doc (`docs/policy-packs/branch-protection.md:266#"Disable the gate (operator only)"`). On Codex, `enabled: false` on the pack plus `harness apply --runtime codex --install` does the same durably (`docs/policy-packs/branch-protection.md:283-283#"enabled: false"`).
+- Codex: `harness gate disable --runtime codex --matcher apply_patch`, do the edit, `harness gate enable --runtime codex`; see the pack doc (`docs/policy-packs/branch-protection.md:267#"Disable the gate (operator only)"`). On Codex, `enabled: false` on the pack plus `harness apply --runtime codex --install` does the same durably (`docs/policy-packs/branch-protection.md:284-284#"enabled: false"`).
 
 ## Recovery recipes
 
