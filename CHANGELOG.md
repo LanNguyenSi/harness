@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-23
+
 ### Security
 
 - `harness uninstall`, `harness gate disable` and `harness gate enable` now refuse, with exit `64` and one stderr line, a call that carries arguments they did not read (everything after a `--`, or a stray word), before any file is read or written. Before, they ran on the remaining options, so `harness uninstall --apply -- --home <other>` tore down the default install, and `gate disable -- --settings <other>` edited the default settings. A `--` with nothing left unread behaves as before. Upgrade note: a script that passes such a word now gets exit `64`. Without the unread arguments the command uses its default for every path that no option names, so do not just delete them: give a path its flag and put the options before any `--`. (#830, 55afaf6d)
