@@ -97,6 +97,13 @@ harness-managed block (read-only). An empty value for any of these, or for
 with exit `64` before anything is read or written, naming the flag and the
 default it falls back to; leave the flag out to use that default.
 
+Arguments the command did not read (everything after a `--`, such as
+`harness uninstall --apply -- --home <path>`, or a stray word) are refused
+with exit `64` before any file is read or written, with or without
+`--apply`: an option lost that way would leave the call on the default
+install. The one stderr line lists them, with control characters escaped
+and a long list cut.
+
 ## Recommended order
 
 1. `harness uninstall` (no flags), read the inventory.
