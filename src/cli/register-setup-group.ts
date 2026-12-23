@@ -22,7 +22,7 @@ import { detect as detectInit } from "./init/detect.js";
 import { init, isTemplate, KNOWN_TEMPLATES } from "./init/index.js";
 import { runInteractive } from "./init/interactive.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
-import { refuseEmptyCodexConfigPath } from "./register-gate-group.js";
+import { refuseEmptyPathOption } from "./register-gate-group.js";
 
 export function registerSetupGroup(
   program: Command,
@@ -475,7 +475,7 @@ export function registerSetupGroup(
         quiet?: boolean;
         json?: boolean;
       }) => {
-        refuseEmptyCodexConfigPath(options.codexConfig, "--codex-config");
+        refuseEmptyPathOption(options.codexConfig, "--codex-config", "~/.codex/config.toml");
         let runtime: Runtime | undefined;
         if (options.runtime !== undefined) {
           if (!isRuntime(options.runtime)) {

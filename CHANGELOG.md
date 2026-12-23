@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `harness pack hook branch-protection` now refuses, with exit 2 and one line on stderr, when the command line carries arguments it did not read: everything after a `--`, or a stray word. Before, it ran with default options, so `harness -- pack hook branch-protection --runtime codex` answered a Codex host with the Claude Code envelope and exit 0, which does not block there. Upgrade note: a hand-written hook line with a `--` before its options, or with a stray word, now blocks every matching tool call, on every branch, until the `--` or the word is removed. The refusal comes before the manifest is read, so disabling the pack there does not lift it; correcting the hook line does. The lines `harness apply` writes carry neither. (#825, 61ce97a7)
 
+### Changed
+
+- `harness gate disable` / `gate enable` and `harness uninstall` now refuse an empty path option (most often an unset shell variable) with a usage error (exit `64`) that names the flag and the default it falls back to, before anything is read or written. `gate` does this for `--settings` and `--config` under either runtime; `uninstall` for `--home`, `--state`, `--settings`, `--restore-from` and `--codex-config`, with and without `--apply`. A `gate --settings ""` or `--config ""` under `--runtime claude`, and an empty `--home`/`--state`/`--settings`/`--restore-from` for `uninstall`, used to fall back to the default install and edit or tear it down, as did `gate disable --runtime codex --settings ""` with the default Codex config; the 2.2.0 entry's promise that `gate --config` without `--runtime codex` "behaves as before" is superseded here. A call that leaves the flag out, and a call with a non-empty value, behave as before, and `apply --codex-config` keeps the refusal 2.2.0 added. Shared in `refuseEmptyPathOption` (`src/cli/register-gate-group.ts`), used by `gate`, `uninstall` and `apply` (#826, eddba42f).
+
 ## [2.2.0] - 2026-12-22
 
 ### Changed
