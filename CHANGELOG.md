@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `harness gate disable` / `gate enable` and `harness uninstall` now refuse an empty path option (most often an unset shell variable) with a usage error (exit `64`) that names the flag and the default it falls back to, before anything is read or written. `gate` does this for `--settings` and `--config` under either runtime; `uninstall` for `--home`, `--state`, `--settings`, `--restore-from` and `--codex-config`, with and without `--apply`. A `gate --settings ""` or `--config ""` under `--runtime claude`, and an empty `--home`/`--state`/`--settings`/`--restore-from` for `uninstall`, used to fall back to the default install and edit or tear it down, as did `gate disable --runtime codex --settings ""` with the default Codex config; the 2.2.0 entry's promise that `gate --config` without `--runtime codex` "behaves as before" is superseded here. A call that leaves the flag out, and a call with a non-empty value, behave as before, and `apply --codex-config` keeps the refusal 2.2.0 added. Shared in `refuseEmptyPathOption` (`src/cli/register-gate-group.ts`), used by `gate`, `uninstall` and `apply` (#826, eddba42f).
 
+### Fixed
+
+- The next steps of `harness apply` now repeat the call's `--config`, made absolute as apply resolves it, and `--project`, shell-quoted, in the Codex install command and in the two Claude Code `--target` commands. Before, a pasted command loaded the default manifest, so after `apply --config <path> --runtime codex` the printed install could put a hook block without that manifest's policy packs into the Codex config and report success. A project name with control characters is left out. A call without these options prints the same text as before.
+
 ## [2.2.0] - 2026-12-22
 
 ### Changed

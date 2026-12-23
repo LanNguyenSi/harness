@@ -686,6 +686,11 @@ export function registerSetupGroup(
                 opencodeConfigPath,
                 anyChanged,
                 runtime: result.runtime,
+                // The printed `harness apply` commands load the manifest
+                // this call loaded: resolved as apply resolves it, where an
+                // empty value means the default manifest.
+                ...(options.config ? { configPath: path.resolve(options.config) } : {}),
+                ...(options.project !== undefined ? { project: options.project } : {}),
                 // A relative path is printed absolute, resolved as
                 // --install resolves it, so the command works from any
                 // directory.
