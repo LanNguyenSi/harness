@@ -104,7 +104,7 @@ steps).
 
 ## Status
 
-The current release is `v2.2.0`. What shipped in each version is in
+The current release is `v2.3.0`. What shipped in each version is in
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
