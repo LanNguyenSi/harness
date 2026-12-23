@@ -72,6 +72,7 @@ import {
 } from "../../runtime/git-branch.js";
 import { renderAgentFacing } from "../../runtime/agent-facing.js";
 import { boundUtf8 } from "../../runtime/bounded-text.js";
+import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { type Manifest, type PolicyUx } from "../../schema/index.js";
 import { STDIO_DRAIN_TIMEOUT_MS, tolerateClosedStdio } from "../drain-stdio.js";
 import { type LoaderOptions } from "../loader.js";
@@ -95,6 +96,9 @@ export const BRANCH_PROTECTION_RUNTIMES = ["claude-code", "codex"] as const;
 
 const CODEX_EXIT_BLOCK = 2;
 
+/** Cap on the listed unread arguments, so the sentences around the list are never cut. */
+const UNREAD_ARGUMENTS_MAX_BYTES = 512;
+
 export interface PackHookBranchProtectionOptions extends LoaderOptions {
   /** Defaults to process.stdin. */
   stdin?: NodeJS.ReadableStream;
@@ -108,6 +112,8 @@ export interface PackHookBranchProtectionOptions extends LoaderOptions {
   manifest?: Manifest;
   /** Block contract: `claude-code` (default) or `codex`. */
   runtime?: string;
+  /** Command-line arguments no option took; any of them refuses with exit 2. */
+  unreadArguments?: readonly string[];
   /** Inject the git runner (test). */
   gitReader?: GitHeadReader;
   /** Bound on one git call in ms (test). */
@@ -343,7 +349,8 @@ function protectedBranchText(
 /**
  * `harness pack hook branch-protection`. `opts.runtime` selects the block
  * contract; an unknown value refuses with exit 2, which both runtimes read as
- * a block.
+ * a block, and so do unread command-line arguments, since `--runtime` may be
+ * among them.
  */
 export async function runPackHookBranchProtectionCli(
   opts: PackHookBranchProtectionOptions = {},
@@ -364,6 +371,19 @@ export async function runPackHookBranchProtectionCli(
     note(diagnostic);
     return { exitCode: 0, blocked: false, diagnostic };
   };
+
+  const unread = opts.unreadArguments ?? [];
+  if (unread.length > 0) {
+    // Any option may be among the unread arguments, `--runtime` too, so no
+    // runtime's envelope can be chosen: exit 2 is what both read as a block.
+    const list = boundUtf8(escapeControlCharsForDisplay(JSON.stringify(unread)), UNREAD_ARGUMENTS_MAX_BYTES);
+    const diagnostic =
+      `BLOCK: the hook did not read these arguments: ${list.replace("\n", " ")}. ` +
+      `A "--" or a stray word in the hook line causes this, so no tool call is judged and every one is refused. ` +
+      `Ask the operator to correct the hook line.`;
+    note(diagnostic);
+    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
+  }
 
   const runtime = opts.runtime ?? "claude-code";
   if (!(BRANCH_PROTECTION_RUNTIMES as readonly string[]).includes(runtime)) {

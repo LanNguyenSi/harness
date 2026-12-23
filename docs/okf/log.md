@@ -4,6 +4,7 @@
 
 ## 2026-12-18
 
+- 2026-12-23T07:05:25Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after the branch-protection hook began to refuse arguments it did not read: the parity doc names that refusal in its block contract and for a disabled pack, the kill-switch citations into the pack doc were re-pointed, the ledger claims are unchanged.
 - 2026-12-22T15:50:53Z, re-stamp of `gate-kill-switch.md`, `codex-adapter-parity-gaps.md` after the Codex config path checks: an empty value is refused by apply, gate and uninstall, and the printed install command names an absolute path.
 - 2026-12-18T05:51:58Z, Re-stamped codex-adapter-parity-gaps after `docs/CLI.md` rewrote the `harness diff` row (one of `--since <ref>` or `--since-apply` is required, bare `diff` exits 64, `apply --dry-run` is the preview): the doc's claims about `docs/CLI.md` concern apply's `--target` refusal with `--runtime codex` or `--runtime opencode` (exit 66), which still holds (`src/cli/apply/apply.ts`, checked against the built CLI); no claim or citation changed.
 

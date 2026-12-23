@@ -68,6 +68,8 @@ interface PipeRun {
 async function runWithSlowReader(opts: {
   args: string[];
   stdin?: string;
+  /** Write `stdin` but never close it, so a hook that waits for the event runs into its timeout. */
+  keepStdinOpen?: boolean;
   preloadQueuedBytes?: number;
   preloadQueuedStderrBytes?: number;
   readerDelayMs?: number;
@@ -126,7 +128,8 @@ async function runWithSlowReader(opts: {
     }
   });
   child.stdin?.on("error", () => undefined);
-  child.stdin?.end(opts.stdin ?? "");
+  if (opts.keepStdinOpen === true) child.stdin?.write(opts.stdin ?? "");
+  else child.stdin?.end(opts.stdin ?? "");
   // Paused: nothing is read, so the pipes back up, until the reader starts.
   child.stdout?.pause();
   child.stderr?.pause();
@@ -784,6 +787,111 @@ describe("a Claude Code block on an open stdout keeps exit 0 and its envelope", 
       expect(run.signal).toBeNull();
       expect(run.code).toBe(0);
       expect(run.stderr.toString("utf8")).not.toContain("could not be written");
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+// Arguments no option took (everything after a `--`, or a stray word) may
+// include `--runtime`, so the hook cannot know which host asks: exit 2 with a
+// one-line reason on stderr is what both hosts read as a block.
+const UNREAD_PREFIX = "harness pack hook branch-protection: BLOCK: the hook did not read these arguments: ";
+const UNREAD_SUFFIX =
+  '. A "--" or a stray word in the hook line causes this, so no tool call is judged and every one is refused. ' +
+  "Ask the operator to correct the hook line.\n";
+
+/** A HOME whose default manifest enables the pack, so no row needs `--config`. */
+function homeWithPackManifest(): string {
+  const home = tmpDir("harness-pipe-unread-");
+  fs.writeFileSync(
+    path.join(home, "harness.yaml"),
+    "version: 1\npolicy_packs:\n  - name: branch-protection\n    enabled: true\n",
+  );
+  return home;
+}
+
+async function runHookLine(args: string[], branch: string, home: string): Promise<PipeRun> {
+  const repo = protectedRepo(branch);
+  return runWithSlowReader({ args, stdin: writeEventIn(repo), cwd: home, home, readerDelayMs: 0 });
+}
+
+const HOOK = ["pack", "hook", "branch-protection"];
+const CODEX = ["--runtime", "codex"];
+
+describe("branch-protection: arguments the hook did not read refuse the call", () => {
+  it.each<[string, string[], string[]]>([
+    ["`--` before pack", ["--", ...HOOK, ...CODEX], CODEX],
+    ["`--` before hook", ["pack", "--", "hook", "branch-protection", ...CODEX], CODEX],
+    ["`--` before branch-protection", ["pack", "hook", "--", "branch-protection", ...CODEX], CODEX],
+    ["`--` before the options", [...HOOK, "--", ...CODEX], CODEX],
+    ["a stray word", [...HOOK, "codex"], ["codex"]],
+    ["an empty argument", [...HOOK, ""], [""]],
+    ["unread arguments next to a read --runtime", [...HOOK, ...CODEX, "--", "--config", "/nowhere"], ["--config", "/nowhere"]],
+    ["a dropped --cwd", [...HOOK, "--", "--cwd", "/nowhere"], ["--cwd", "/nowhere"]],
+  ])(
+    "%s: exit 2, the reason on stderr, on a protected and on an unprotected branch",
+    async (_name, args, unread) => {
+      const home = homeWithPackManifest();
+      for (const branch of ["master", "feat/x"]) {
+        const run = await runHookLine(args, branch, home);
+        expect(run.hung).toBe(false);
+        expect(run.code).toBe(2);
+        expect(run.stdout.toString("utf8")).toBe("");
+        expect(run.stderr.toString("utf8")).toBe(`${UNREAD_PREFIX}${JSON.stringify(unread)}${UNREAD_SUFFIX}`);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "refuses before the event is read and the manifest is loaded",
+    async () => {
+      const home = tmpDir("harness-pipe-unread-bare-");
+      const run = await runWithSlowReader({
+        args: [...HOOK, "codex"],
+        stdin: "not json",
+        keepStdinOpen: true,
+        cwd: home,
+        home,
+        readerDelayMs: 0,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      expect(run.stderr.toString("utf8")).toBe(`${UNREAD_PREFIX}["codex"]${UNREAD_SUFFIX}`);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "cuts a long list and escapes its control characters, keeping one whole line",
+    async () => {
+      const hostile = `\n\u001b\u007f\u009b\u202e${"o".repeat(20_000)}`;
+      const run = await runHookLine([...HOOK, hostile], "feat/x", homeWithPackManifest());
+      expect(run.code).toBe(2);
+      const text = run.stderr.toString("utf8");
+      expect(text.startsWith(`${UNREAD_PREFIX}["\\n\\u001b\\u007F\\u009B\\u202Eooo`)).toBe(true);
+      expect(text).toMatch(/o \[truncated \d+ bytes\]\. A "--"/);
+      expect(text.endsWith(UNREAD_SUFFIX)).toBe(true);
+      expect(text.indexOf("\n")).toBe(text.length - 1);
+      expect(run.stderr.length).toBeLessThan(1024);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "a `--` that leaves nothing unread changes nothing: refused on master, allowed on a feature branch",
+    async () => {
+      const home = homeWithPackManifest();
+      const refused = await runHookLine(["--", ...HOOK], "master", home);
+      expect(refused.code).toBe(0);
+      const envelope = JSON.parse(refused.stdout.toString("utf8")) as { decision: string; reason: string };
+      expect(envelope.decision).toBe("block");
+      expect(envelope.reason).toContain('on protected branch "master"');
+      const allowed = await runHookLine(["--", ...HOOK], "feat/x", home);
+      expect(allowed.code).toBe(0);
+      expect(allowed.stdout.toString("utf8")).toBe("");
+      expect(allowed.stderr.toString("utf8")).toContain("allowing");
     },
     TEST_TIMEOUT_MS,
   );

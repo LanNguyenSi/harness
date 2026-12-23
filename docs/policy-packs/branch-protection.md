@@ -160,6 +160,15 @@ An unknown `--runtime` value refuses with exit 2, which both runtimes read
 as a block. The agent-facing text names `git checkout -b` as the way
 forward and nothing else.
 
+Arguments the hook does not read refuse the same way: exit 2, one line on
+stderr, nothing on stdout, under either runtime. That is everything after a
+`--` (also one placed before `pack`, `hook` or `branch-protection`) and any
+stray word. No tool call is judged then, so a write on any branch is
+refused until the operator corrects the hook line. A `--` that leaves no
+argument unread changes nothing. The refusal comes before the manifest is
+read, so disabling the pack there does not lift it; correcting the hook line
+does.
+
 ## Configuration
 
 ```yaml
