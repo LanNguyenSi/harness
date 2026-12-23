@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { isRemoveType, KNOWN_REMOVE_TYPES, remove } from "./index.js";
 import { EX_USAGE, HarnessExitError } from "../exit-codes.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
+import { MANIFEST_FALLBACK, refuseEmptyPathOption } from "../register-gate-group.js";
 
 export function registerRemove(
   program: Command,
@@ -21,6 +22,7 @@ export function registerRemove(
         name: string,
         options: { config?: string; dryRun?: boolean },
       ) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         if (!isRemoveType(type)) {
           throw new HarnessExitError(
             `unknown remove type "${escapeControlCharsForDisplay(type)}"; expected one of ${KNOWN_REMOVE_TYPES.join(", ")}`,

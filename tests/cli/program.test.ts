@@ -1,7 +1,10 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { run } from "../../src/cli/index.js";
+import type { Command } from "commander";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildProgram, run } from "../../src/cli/index.js";
 import { VERSION } from "../../src/version.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -548,5 +551,97 @@ policies: []
       expect(r.stderr).toContain("not valid JSON");
       expect(r.stderr).not.toContain("dead `mcpServers` block");
     });
+  });
+});
+
+// Every registered command, walked from the program itself, so a command or a
+// path option added later is held to the same two refusals without an edit here.
+describe("CLI program: every command refuses unread arguments and empty path options", () => {
+  // Answers both with its own exit 2 (tests/cli/pack-hook-pipe-delivery.test.ts).
+  const HOOK = "pack hook branch-protection";
+  // Arguments an action insists on that commander does not register as required.
+  const NEEDED: Record<string, string[]> = { "add mcp": ["--command", "x"] };
+
+  function leaves(command: Command, words: string[]): { words: string[]; command: Command }[] {
+    if (command.commands.length === 0) return [{ words, command }];
+    return command.commands.flatMap((c) => leaves(c, [...words, c.name()]));
+  }
+  const all = leaves(buildProgram(), []);
+  const rows = all
+    .filter((l) => l.words.join(" ") !== HOOK)
+    .map(({ words, command }) => {
+      const name = words.join(" ");
+      const required = command.options.filter((o) => o.mandatory).flatMap((o) => [o.long!, "x"]);
+      const argv = [...words, ...command.registeredArguments.map(() => "x"), ...required, ...(NEEDED[name] ?? [])];
+      const paths = command.options.filter((o) => /<[^>]*(path|file|dir)[^>]*>/.test(o.flags));
+      return { name, argv, paths, hasRequired: required.length > 0 };
+    });
+
+  let home: string;
+  let seeded: string[];
+
+  function snapshot(): string[] {
+    return (fs.readdirSync(home, { recursive: true }) as string[]).sort().map((rel) => {
+      const full = path.join(home, rel);
+      return fs.statSync(full).isFile() ? `${rel}\n${fs.readFileSync(full, "utf8")}` : rel;
+    });
+  }
+
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "harness-refusals-"));
+    fs.mkdirSync(path.join(home, ".harness"));
+    fs.writeFileSync(path.join(home, ".harness", "harness.yaml"), "version: 1\nhooks: []\n");
+    seeded = snapshot();
+  });
+  beforeEach(() => {
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(home, ".claude"));
+    vi.stubEnv("HARNESS_HOME", path.join(home, ".harness"));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  afterAll(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  async function refused(argv: string[]): Promise<string> {
+    const r = await exec(argv);
+    expect({ argv, code: r.code, stdout: r.stdout }).toEqual({ argv, code: 64, stdout: "" });
+    expect(snapshot()).toEqual(seeded);
+    return r.stderr;
+  }
+
+  it("the hook is in the tree and is the only command left out", () => {
+    expect(all.map((l) => l.words.join(" "))).toContain(HOOK);
+    expect(rows).toHaveLength(all.length - 1);
+  });
+
+  it.each(rows)("$name", async ({ argv, paths, hasRequired }) => {
+    const unread = (list: string): string => `this command did not read these arguments: ${list}.`;
+    expect(await refused([...argv, "stray"])).toContain(unread('["stray"]'));
+    expect(await refused([...argv, "--", "--dry-run"])).toContain(unread('["--dry-run"]'));
+    const beforeFirst = await refused(["--", ...argv, "stray"]);
+    const beforeLast = await refused([...argv.slice(0, 1), "--", ...argv.slice(1), "stray"]);
+    // A required option behind the `--` is unread, so commander reports it missing first.
+    if (!hasRequired) {
+      expect(beforeFirst).toContain("this command did not read these arguments: ");
+      expect(beforeLast).toContain("this command did not read these arguments: ");
+    }
+    for (const option of paths) {
+      const flag = option.long!;
+      for (const empty of [[flag, ""], [`${flag}=`], ...(option.short ? [[option.short, ""]] : [])]) {
+        expect(await refused([...argv, ...empty])).toContain(
+          `${flag} got an empty value; give it a path, or leave ${flag} out for `,
+        );
+      }
+    }
+  });
+
+  it("a `--` that leaves nothing unread is not refused", async () => {
+    const dry = await exec(["add", "skill", "--dry-run", "--", "foo"]);
+    expect({ code: dry.code, stderr: dry.stderr }).toEqual({ code: 0, stderr: "" });
+    expect(dry.stdout).toContain("foo");
+    expect(snapshot()).toEqual(seeded);
   });
 });

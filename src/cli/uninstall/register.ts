@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import * as fs from "node:fs";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
-import { refuseEmptyPathOption, refuseUnreadArguments } from "../register-gate-group.js";
+import { refuseEmptyPathOption } from "../register-gate-group.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { codexBlockWarning, codexRemovalStep, uninstall, UninstallError } from "./index.js";
 
@@ -42,8 +42,7 @@ export function registerUninstall(
       "--codex-config <path>",
       "Codex config to check (read-only) for the harness-managed hook block (default: ~/.codex/config.toml next to --home; uninstall never edits it)",
     )
-    .action(async (options: { apply?: boolean; restoreFrom?: string; home?: string; state?: string; settings?: string; codexConfig?: string }, command: Command) => {
-      refuseUnreadArguments(command);
+    .action(async (options: { apply?: boolean; restoreFrom?: string; home?: string; state?: string; settings?: string; codexConfig?: string }) => {
       refuseEmptyPathOption(options.home, "--home", "~/.claude/ as the settings home (without --state the state root then comes from HARNESS_HOME, else ~/.harness/ or the legacy ~/.claude/)");
       refuseEmptyPathOption(options.state, "--state", "the --home directory if given, else HARNESS_HOME, else ~/.harness/ (legacy ~/.claude/)");
       refuseEmptyPathOption(options.settings, "--settings", "settings.json under --home, by default ~/.claude/settings.json");
