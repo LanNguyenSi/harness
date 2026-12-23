@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Output to a file that only fits in part (a full disk, a file size limit) is no longer reported as success. A verb that would end with `0` now ends with `1` and names the error on stderr (`harness: could not write to stdout (...)`), and a Claude Code branch-protection block whose envelope is cut ends with `2` instead of `0`. The part that fitted stays in the file. Pipes and terminals behave as before (#829, 77289f72).
+
 ## [2.3.0] - 2026-12-23
 
 ### Security
