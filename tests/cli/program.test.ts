@@ -635,6 +635,13 @@ describe("CLI program: every command refuses unread arguments and empty path opt
     );
   });
 
+  // The rows take the options of those commands only, so no other command may
+  // have an option with a value.
+  it("only commands without subcommands have an option with a value", () => {
+    const groups = tree.filter((t) => t.command.commands.length > 0);
+    expect(groups.flatMap((t) => t.command.options.filter((o) => o.required || o.optional).map((o) => o.flags))).toEqual([]);
+  });
+
   it.each(rows)("$name", async ({ argv, paths, hasRequired }) => {
     const unread = (list: string): string => `this command did not read these arguments: ${list}.`;
     expect(await refused([...argv, "stray"])).toContain(unread('["stray"]'));
