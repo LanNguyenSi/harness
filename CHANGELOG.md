@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The next steps of `harness apply` now repeat the call's `--config`, made absolute as apply resolves it, and `--project`, shell-quoted, in the Codex install command and in the two Claude Code `--target` commands. Before, a pasted command loaded the default manifest, so after `apply --config <path> --runtime codex` the printed install could put a hook block without that manifest's policy packs into the Codex config and report success. A project name with control characters is left out. A call without these options prints the same text as before.
+- The next steps of `harness apply` now repeat the call's `--config`, made absolute as apply resolves it, and `--project`, shell-quoted, in the Codex install command and in the two Claude Code `--target` commands. Before, a pasted command loaded the default manifest, so after `apply --config <path> --runtime codex` the printed install could put a hook block without that manifest's policy packs into the Codex config and report success. A project name with control characters is left out. A call without these options prints the same text as before (#827, 9361846f).
 
 ## [2.2.0] - 2026-12-22
 
