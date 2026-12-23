@@ -394,6 +394,18 @@ export async function runPackHookBranchProtectionCli(
     note(diagnostic);
     return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
   }
+  // An empty path (most often an unset shell variable) would fall back to the
+  // default manifest or the event cwd and judge by something the hook line did
+  // not ask for. Exit 2 under either runtime, never a usage error's 64, which
+  // a host reads as allow.
+  const emptyFlag = opts.configPath === "" ? "--config" : opts.cwd === "" ? "--cwd" : undefined;
+  if (emptyFlag !== undefined) {
+    const diagnostic =
+      `BLOCK: ${emptyFlag} got an empty value (most often an unset shell variable), so no tool call is judged ` +
+      `and every one is refused. Ask the operator to correct the hook line.`;
+    note(diagnostic);
+    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
+  }
   // Every block flows through here, so the detail and the agent text are cut
   // to a fixed size once, whatever they embed (a manifest parse error grows
   // with the manifest). The envelope is built from the cut text with

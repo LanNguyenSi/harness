@@ -1026,3 +1026,53 @@ describe("branch-protection: arguments the hook did not read refuse the call", (
     TEST_TIMEOUT_MS,
   );
 });
+
+// An empty path option (most often an unset shell variable) would leave the
+// hook on the default manifest or the event cwd: it refuses like unread
+// arguments do, with exit 2 and one line.
+const emptyLine = (flag: string): string =>
+  `harness pack hook branch-protection: BLOCK: ${flag} got an empty value (most often an unset shell variable), ` +
+  "so no tool call is judged and every one is refused. Ask the operator to correct the hook line.\n";
+
+describe("branch-protection: an empty path option refuses the call", () => {
+  it.each<[string, string[], string]>([
+    ["--config", [...HOOK, "--config", ""], "--config"],
+    ["--config= under codex", [...HOOK, ...CODEX, "--config="], "--config"],
+    ["--cwd", [...HOOK, "--cwd", ""], "--cwd"],
+    ["--cwd= under codex", [...HOOK, ...CODEX, "--cwd="], "--cwd"],
+  ])(
+    "%s: exit 2 and one line naming the flag, on a protected and on an unprotected branch",
+    async (_name, args, flag) => {
+      const home = homeWithPackManifest();
+      for (const branch of ["master", "feat/x"]) {
+        const run = await runHookLine(args, branch, home);
+        expect(run.hung).toBe(false);
+        expect(run.code).toBe(2);
+        expect(run.stdout.toString("utf8")).toBe("");
+        expect(run.stderr.toString("utf8")).toBe(emptyLine(flag));
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it.each(["--config", "--cwd"])(
+    "%s: refuses before the event is read, with a default manifest that does not declare the pack",
+    async (flag) => {
+      const home = tmpDir("harness-pipe-empty-bare-");
+      fs.writeFileSync(path.join(home, "harness.yaml"), "version: 1\n");
+      const run = await runWithSlowReader({
+        args: [...HOOK, flag, ""],
+        stdin: "not json",
+        keepStdinOpen: true,
+        cwd: home,
+        home,
+        readerDelayMs: 0,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      expect(run.stderr.toString("utf8")).toBe(emptyLine(flag));
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

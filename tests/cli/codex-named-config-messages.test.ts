@@ -382,21 +382,38 @@ describe("apply's next-steps hint, through the CLI", () => {
     });
   });
 
+  const CODEX_APPLY = ["--runtime", "codex"];
+  const NO_TARGET = "no target file";
+  const DEFAULT_MANIFEST = "~/.harness/harness.yaml";
+
   it.each([
-    ["without --install", []],
-    ["with --install", ["--install"]],
-    ["with an unknown runtime", ["--runtime", "bogus"]],
-  ])("an empty --codex-config %s is a usage error before anything is read or written", async (_title, extra) => {
+    ["--codex-config without --install", [...CODEX_APPLY, "--codex-config", ""], "--codex-config", "~/.codex/config.toml"],
+    ["--codex-config with --install", [...CODEX_APPLY, "--install", "--codex-config", ""], "--codex-config", "~/.codex/config.toml"],
+    ["--codex-config with an unknown runtime", ["--runtime", "bogus", "--codex-config", ""], "--codex-config", "~/.codex/config.toml"],
+    ["--config", ["--config", ""], "--config", DEFAULT_MANIFEST],
+    ["--config= with --dry-run", ["--config=", "--dry-run"], "--config", DEFAULT_MANIFEST],
+    ["--config with codex --install", [...CODEX_APPLY, "--install", "--config", ""], "--config", DEFAULT_MANIFEST],
+    ["--config with opencode --json", ["--runtime", "opencode", "--json", "--config", ""], "--config", DEFAULT_MANIFEST],
+    ["--target", ["--target", ""], "--target", NO_TARGET],
+    ["--target= with --merge", ["--target=", "--merge"], "--target", NO_TARGET],
+    ["--target with --force", ["--runtime", "claude-code", "--force", "--target", ""], "--target", NO_TARGET],
+    ["--target with --dry-run --json", ["--dry-run", "--json", "--target", ""], "--target", NO_TARGET],
+    ["--target with codex", [...CODEX_APPLY, "--target", ""], "--target", NO_TARGET],
+  ] as [string, string[], string, string][])("an empty %s is a usage error before anything is read or written", async (_title, args, flag, fallback) => {
     const home = path.join(tmp, "home");
+    const stateRoot = path.join(home, ".harness");
     fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
+    fs.mkdirSync(stateRoot);
     fs.writeFileSync(path.join(home, ".codex", "config.toml"), 'model = "gpt-5.5"\n');
-    const manifestPath = writeApplyManifest();
+    // A default manifest that loads, so a call that fell back to it would write.
+    fs.copyFileSync(writeApplyManifest(), path.join(stateRoot, "harness.yaml"));
     vi.stubEnv("HOME", home);
+    vi.stubEnv("HARNESS_HOME", stateRoot);
     try {
       let out = "";
       let err = "";
       const code = await run({
-        argv: ["apply", "--config", manifestPath, "--runtime", "codex", ...extra, "--codex-config", ""],
+        argv: ["apply", ...args],
         stdout: (s) => {
           out += s;
         },
@@ -405,11 +422,9 @@ describe("apply's next-steps hint, through the CLI", () => {
         },
       });
       expect(code).toBe(EX_USAGE);
-      expect(err).toContain("--codex-config got an empty value");
-      expect(err).toContain("leave --codex-config out");
-      expect(err).toContain("~/.codex/config.toml");
+      expect(err).toContain(`${flag} got an empty value; give it a path, or leave ${flag} out for ${fallback}`);
       expect(out).toBe("");
-      expect(fs.readdirSync(tmp).sort()).toEqual(["harness.yaml", "home"]);
+      expect(fs.readdirSync(stateRoot)).toEqual(["harness.yaml"]);
       expect(fs.readdirSync(path.join(home, ".codex"))).toEqual(["config.toml"]);
       expect(fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8")).toBe('model = "gpt-5.5"\n');
     } finally {

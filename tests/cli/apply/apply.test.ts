@@ -609,6 +609,32 @@ describe("apply — harness.lock", () => {
     expect(JSON.stringify(entries)).not.toContain("..");
   });
 
+  // Each directory is where the raw name would lead; the escape character has
+  // none, so a substituted name would show in the "not readable" warning.
+  it.each<[string, string, boolean]>([
+    ["..", "..", true],
+    ["a path up and out", "../outside", true],
+    ["a slash", "a/b", true],
+    ["a backslash", "a\\b", true],
+    ["a control character", "ctl\u001bx", false],
+    ["an empty name", "", true],
+  ])("leaves the {project} memory directory out of MEMORY.md for %s as --project", async (_title, project, onDisk) => {
+    writeManifest({
+      memoryDirs: [{ path: "~/projects/{project}/memory", scope: "project" }],
+    });
+    fs.mkdirSync(path.join(tmpHome, "projects"));
+    if (onDisk) {
+      const rawDir = path.join(tmpHome, "projects", project, "memory");
+      fs.mkdirSync(rawDir, { recursive: true });
+      fs.writeFileSync(path.join(rawDir, "x.md"), "---\nname: Outside\ntype: project\n---\n");
+    }
+
+    const result = await apply({ homeDir: tmpHome, project });
+
+    expect(fs.readFileSync(memoryPath(), "utf8")).not.toContain("Outside");
+    expect(result.warnings.filter((w) => w.includes("memory"))).toEqual([]);
+  });
+
   it("wires a valid --project through to buildLockEntries' {project} sink (task b5e6ccb0)", async () => {
     writeManifest({
       memoryDirs: [{ path: "~/projects/{project}/memory", scope: "project" }],
