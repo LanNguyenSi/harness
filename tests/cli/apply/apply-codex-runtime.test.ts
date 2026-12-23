@@ -4904,4 +4904,10 @@ describe("apply next steps: the printed command acts on the manifest of the call
     const out = shell("harness apply --config linked/harness.yaml --runtime codex", tmpHome);
     expect(installLine(out)).toMatch(/ --config \S*\/linked\/harness\.yaml$/);
   });
+
+  it("a call without --config prints no --config", () => {
+    writeDefaultManifestWithoutPack();
+    const out = shell("harness apply --runtime codex", tmpHome);
+    expect(installLine(out).trim()).toBe("harness apply --runtime codex --install");
+  });
 });
