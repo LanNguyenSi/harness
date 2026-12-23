@@ -118,21 +118,21 @@ function installTwoUnits(): string {
   return fs.readFileSync(configPath, "utf8");
 }
 
-describe("harness gate path options: an empty value is a usage error", () => {
-  /** Every path under `root`, relative and sorted; a new backup or snapshot would show up here. */
-  function tree(root: string): string[] {
-    const out: string[] = [];
-    const walk = (dir: string): void => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        const rel = path.posix.join(path.relative(root, path.join(dir, e.name)), e.isDirectory() ? "/" : "");
-        out.push(rel);
-        if (e.isDirectory()) walk(path.join(dir, e.name));
-      }
-    };
-    walk(root);
-    return out.sort();
-  }
+/** Every path under `root`, relative and sorted; a new backup or snapshot would show up here. */
+function tree(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = path.posix.join(path.relative(root, path.join(dir, e.name)), e.isDirectory() ? "/" : "");
+      out.push(rel);
+      if (e.isDirectory()) walk(path.join(dir, e.name));
+    }
+  };
+  walk(root);
+  return out.sort();
+}
 
+describe("harness gate path options: an empty value is a usage error", () => {
   // Every runtime, a misspelled one too: the empty path is reported before the runtime is looked at.
   const calls = ["claude", "codex", "bogus"].flatMap((runtime) =>
     ["disable", "enable"].flatMap((verb) => ["--settings", "--config"].map((flag) => [runtime, verb, flag] as const)),
@@ -179,6 +179,92 @@ describe("harness gate path options: an empty value is a usage error", () => {
       }
     },
   );
+});
+
+describe("harness gate: arguments the command did not read are a usage error", () => {
+  async function cli(argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+    let stdout = "";
+    let stderr = "";
+    const code = await run({ argv, stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) });
+    return { stdout, stderr, code };
+  }
+
+  /** Both default targets in a throwaway HOME, never the real one. */
+  function defaults(): { home: string; claude: string; codex: string } {
+    const home = path.join(tmp, "home");
+    const claude = path.join(home, ".claude", "settings.json");
+    const codex = path.join(home, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(claude), { recursive: true });
+    fs.mkdirSync(path.dirname(codex), { recursive: true });
+    fs.copyFileSync(settingsPath, claude);
+    fs.copyFileSync(configPath, codex);
+    vi.stubEnv("HOME", home);
+    return { home, claude, codex };
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  type Shape = (verb: string, options: string[], other: string) => string[];
+  const shapes: Array<[string, Shape]> = [
+    ["a `--` before another target", (verb, options, other) => ["gate", verb, ...options, "--", "--settings", other]],
+    ["a stray word", (verb, options) => ["gate", verb, ...options, "stray"]],
+    ["a `--` before gate", (verb, options) => ["--", "gate", verb, ...options]],
+    ["a `--` before the verb", (verb, options) => ["gate", "--", verb, ...options]],
+  ];
+  const calls = ["claude", "codex"].flatMap((runtime) =>
+    ["disable", "enable"].flatMap((verb) => shapes.map(([name, shape]) => [runtime, verb, name, shape] as const)),
+  );
+
+  it.each(calls)("runtime %s: gate %s with %s exits 64 and writes nothing", async (runtime, verb, _name, shape) => {
+    const { claude, codex } = defaults();
+    if (verb === "enable") {
+      // Both runtimes have something to restore: a `--` before `--runtime` turns the call into a Claude one.
+      expect((await gate("disable", "--matcher", "Edit")).code).toBe(EX_OK);
+      expect((await gate("disable", "--runtime", "codex", "--matcher", "apply_patch")).code).toBe(EX_OK);
+    }
+    const matcher = verb === "disable" ? ["--matcher", runtime === "codex" ? "apply_patch" : "Edit"] : [];
+    const before = [fs.readFileSync(claude, "utf8"), fs.readFileSync(codex, "utf8")];
+    const treeBefore = tree(tmp);
+    const r = await cli(shape(verb, ["--runtime", runtime, ...matcher], settingsPath));
+    expect(r.code).toBe(EX_USAGE);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^this command did not read these arguments: \[.*\]\. A "--" or a stray word [^\n]*\n$/);
+    expect([fs.readFileSync(claude, "utf8"), fs.readFileSync(codex, "utf8")]).toEqual(before);
+    expect(tree(tmp)).toEqual(treeBefore);
+  });
+
+  it.each([
+    // [what the unread list holds, the arguments after `gate`, the list as printed]
+    ["a short list", ["disable", "--", "--settings", "/x"], '["--settings","/x"]'],
+    ["control characters", ["disable", "a\nb\u001b[2J\u007f\u202e"], '["a\\nb\\u001b[2J\\u007F\\u202E"]'],
+    ["more than 512 bytes", ["disable", "x".repeat(2000)], `["${"x".repeat(510)} [truncated 1492 bytes]`],
+    // The cut counts the escaped form: each of these bytes prints as six.
+    ["more than 512 bytes of DEL", ["disable", "\u007f".repeat(600)], `["${"\\u007F".repeat(85)} [truncated 3092 bytes]`],
+    ["a stray word before an empty path, disable", ["disable", "--settings", "", "stray"], '["stray"]'],
+    ["a stray word before an empty path, enable", ["enable", "--settings", "", "stray"], '["stray"]'],
+  ])("lists %s on one stderr line", async (_name, args, list) => {
+    defaults();
+    const r = await cli(["gate", ...args]);
+    expect(r.stderr).toBe(
+      `this command did not read these arguments: ${list}. ` +
+        `A "--" or a stray word on the command line causes this, so nothing was done. ` +
+        `Without them the command uses its default for every path that no option names; ` +
+        `a path needs its flag, and options go before any "--".\n`,
+    );
+    expect(r.code).toBe(EX_USAGE);
+  });
+
+  it.each(["claude", "codex"])("runtime %s: a `--` with nothing after it changes nothing", async (runtime) => {
+    defaults();
+    const matcher = runtime === "codex" ? "apply_patch" : "Edit";
+    const off = await cli(["gate", "disable", "--runtime", runtime, "--matcher", matcher, "--"]);
+    expect([off.code, off.stderr]).toEqual([EX_OK, ""]);
+    const on = await cli(["gate", "enable", "--runtime", runtime, "--"]);
+    expect([on.code, on.stderr]).toEqual([EX_OK, ""]);
+    expect(on.stdout).toContain("restored 1 hook");
+  });
 });
 
 describe("harness gate --runtime codex", () => {

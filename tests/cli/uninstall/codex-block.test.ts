@@ -360,6 +360,65 @@ describe("uninstall codex hook block: CLI output", () => {
     }
   });
 
+  it.each([
+    // [what goes unread, argv; OTHER is a second install, BACKUP a restore source]
+    ["--apply with another --home behind a `--`", ["uninstall", "--apply", "--", "--home", "OTHER"]],
+    ["--apply with a stray word", ["uninstall", "--apply", "stray"]],
+    ["a `--` before uninstall", ["--", "uninstall", "--apply", "--home", "OTHER"]],
+    ["a dry run with another --home behind a `--`", ["uninstall", "--", "--home", "OTHER"]],
+    ["a dry run with a stray word", ["uninstall", "stray"]],
+    ["--restore-from with a stray word", ["uninstall", "--restore-from", "BACKUP", "stray"]],
+    ["--apply with an empty word", ["uninstall", "--apply", ""]],
+    ["an empty --home and a stray word", ["uninstall", "--home", "", "stray"]],
+  ])("uninstall: %s is a usage error that removes nothing", async (_name, shape) => {
+    // The default install and a second one, both under tmp.
+    const other = path.join(tmp, "other", ".claude");
+    for (const dir of [homeDir, other]) {
+      write(path.join(dir, "harness.yaml"), "version: 1\n");
+      write(path.join(dir, "harness.generated", "settings.json"), "{}\n");
+      write(
+        path.join(dir, "settings.json"),
+        `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: "apply_patch", hooks: [{ command: "harness pack hook branch-protection" }] }] } })}\n`,
+      );
+    }
+    const backup = path.join(tmp, "restore-src.json");
+    write(backup, "{}\n");
+    process.env["HARNESS_ALLOW_REAL_GENERATED_DIR"] = "1";
+    homedirOverride.value = tmp;
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("HARNESS_HOME", undefined);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    try {
+      const before = snapshotTree(tmp);
+      let out = "";
+      let err = "";
+      const code = await runHarness({
+        argv: shape.map((a) => (a === "OTHER" ? other : a === "BACKUP" ? backup : a)),
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: (s) => {
+          err += s;
+        },
+      });
+      expect(code).toBe(EX_USAGE);
+      expect(out).toBe("");
+      expect(err).toContain("did not read these arguments");
+      expect(snapshotTree(tmp)).toEqual(before);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("a `--` with nothing after it changes nothing about the listing", async () => {
+    write(path.join(homeDir, "harness.yaml"), "version: 1\n");
+    const argv = ["--home", homeDir, "--settings", settingsPath];
+    const plain = await runCli(argv);
+    const dashed = await runCli([...argv, "--"]);
+    expect(dashed).toEqual(plain);
+    expect(dashed.out).toContain("This is a dry-run.");
+  });
+
   it("dry-run names the path and the removal step next to the other findings", async () => {
     write(derivedCodex, BLOCK);
     fs.writeFileSync(path.join(homeDir, "harness.yaml"), "version: 1\n");
