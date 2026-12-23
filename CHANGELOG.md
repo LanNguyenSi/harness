@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Output to a file that only fits in part (a full disk, a file size limit) is no longer reported as success. A verb that would end with `0` now ends with `1` and names the error on stderr (`harness: could not write to stdout (...)`), and a Claude Code branch-protection block whose envelope is cut ends with `2` instead of `0`. The part that fitted stays in the file. Pipes and terminals behave as before (#829, 77289f72).
+- A refused `harness apply --runtime codex --install` now prints a re-run command that also carries the call's `--config`, made absolute, and `--project`, shell-quoted, next to `--codex-config`; the `--json` form carries the same text in `error`. Before, the pasted command loaded the default manifest. When a path has control characters, the refusal and the next steps of apply show it escaped and print no command for it. Without these options the text is the same as before, and the generated Codex config is unchanged (19b415b5).
 
 ## [2.3.0] - 2026-12-23
 
