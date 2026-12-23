@@ -185,7 +185,8 @@ The event and the manifest are not read. A hook call that fails with an
 unexpected error ends with 2 and the same line too. A call counts as a hook
 call when the first argument that names a `harness` command is `pack` and the
 first later one that names a `pack` subcommand is `hook`, so a rejected option
-and its value placed before either word count as well.
+and its value placed before either word count as well. So does a mistyped
+command that is followed by `pack` and `hook`; it is refused with exit 2.
 
 Still open for a line without the guard described under [Missing or broken
 `harness` binary](#missing-or-broken-harness-binary-path-drift): a misspelled

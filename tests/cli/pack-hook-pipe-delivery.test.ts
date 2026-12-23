@@ -1102,6 +1102,7 @@ describe("branch-protection: a hook line the parser rejects refuses the call", (
     ["--runtime without a value", [...HOOK, "--runtime"], missingValue("--runtime <name>")],
     ["an empty --config next to an unknown option", [...HOOK, "--config", "", "--bogus"], unknownOption("--bogus")],
     ["an unknown option before pack", ["--bogus", ...HOOK], unknownOption("--bogus")],
+    ["a value before pack that names a pack subcommand", ["--project", "reseed", ...HOOK], unknownOption("--project")],
     ["an unknown option before hook", ["pack", "--bogus", "hook", "branch-protection"], unknownOption("--bogus")],
     [
       "an unknown option before branch-protection",
