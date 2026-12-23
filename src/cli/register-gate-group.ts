@@ -31,18 +31,23 @@ export function refuseEmptyPathOption(value: string | undefined, flag: string, f
   );
 }
 
+/** What `--config` falls back to on every command that reads or edits the manifest. */
+export const MANIFEST_FALLBACK = "~/.harness/harness.yaml (legacy fallback ~/.claude/harness.yaml)";
+
 /** Cap on the listed unread arguments, so the sentences around the list are never cut. */
 const UNREAD_ARGUMENTS_MAX_BYTES = 512;
 
 /**
  * Refuses a call with arguments the command did not read (everything after a
- * `--`, or a stray word). An option lost that way would leave the command on
- * its defaults, editing or tearing down the default install. Call it as the
- * first statement of the action of a command without positional arguments.
+ * `--`, or a stray word): the ones beyond its registered positional arguments.
+ * An option lost that way would leave the command on its defaults, editing or
+ * tearing down the default install. `buildProgram` runs it before every action
+ * except the branch-protection hook's, so no command calls it itself.
  */
 export function refuseUnreadArguments(command: Command): void {
-  if (command.args.length === 0) return;
-  const list = boundUtf8(escapeControlCharsForDisplay(JSON.stringify(command.args)), UNREAD_ARGUMENTS_MAX_BYTES);
+  const unread = command.args.slice(command.registeredArguments.length);
+  if (unread.length === 0) return;
+  const list = boundUtf8(escapeControlCharsForDisplay(JSON.stringify(unread)), UNREAD_ARGUMENTS_MAX_BYTES);
   throw new HarnessExitError(
     `this command did not read these arguments: ${list.replace("\n", " ")}. A "--" or a stray word on the command line causes this, so nothing was done. ` +
       `Without them the command uses its default for every path that no option names; a path needs its flag, and options go before any "--".`,
@@ -110,8 +115,7 @@ export function registerGateGroup(
     .option("--settings <path>", "override ~/.claude/settings.json (--runtime claude)")
     .option("--config <path>", "override ~/.codex/config.toml (--runtime codex)")
     .option("--runtime <runtime>", RUNTIME_HELP)
-    .action(async (options: { matcher?: string; settings?: string; config?: string; runtime?: string }, command: Command) => {
-      refuseUnreadArguments(command);
+    .action(async (options: { matcher?: string; settings?: string; config?: string; runtime?: string }) => {
       const runtime = parseGateRuntime(options);
       // The restore command the output prints has to reach the same settings file as this call.
       const enableTarget = options.settings ? ` ${settingsFlag(options.settings)}` : "";
@@ -213,8 +217,7 @@ export function registerGateGroup(
     .option("--config <path>", "override ~/.codex/config.toml (--runtime codex)")
     .option("--runtime <runtime>", RUNTIME_HELP)
     .option("--force", "restore even when the config has been edited since the snapshot")
-    .action(async (options: { settings?: string; config?: string; runtime?: string; force?: boolean }, command: Command) => {
-      refuseUnreadArguments(command);
+    .action(async (options: { settings?: string; config?: string; runtime?: string; force?: boolean }) => {
       const runtime = parseGateRuntime(options);
       try {
         const result =

@@ -9,6 +9,7 @@ import type { DoctorTarget } from "./doctor/types.js";
 import { EX_FAIL, EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
 import { isListCategory, list, type ListCategory } from "./list.js";
+import { MANIFEST_FALLBACK, refuseEmptyPathOption } from "./register-gate-group.js";
 import { formatReport, validate } from "./validate/index.js";
 import {
   REMOVED_DESCRIBE_PILLARS,
@@ -33,6 +34,7 @@ export function registerInspectGroup(
     )
     .option("--json", "emit JSON instead of YAML")
     .action((options: { config?: string; project?: string; pillar?: string; json?: boolean }) => {
+      refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
       let pillar: Pillar | undefined;
       if (options.pillar !== undefined) {
         if (!isPillar(options.pillar)) {
@@ -73,6 +75,7 @@ export function registerInspectGroup(
         checkLock?: boolean;
         json?: boolean;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         const result = validate({
           configPath: options.config,
           project: options.project,
@@ -123,6 +126,7 @@ export function registerInspectGroup(
         target?: string;
         json?: boolean;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         let target: DoctorTarget | undefined;
         if (options.target !== undefined) {
           if (!isDoctorTarget(options.target)) {
@@ -176,6 +180,7 @@ export function registerInspectGroup(
         category: string,
         options: { config?: string; project?: string; filter?: string; json?: boolean },
       ) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         if (!isListCategory(category)) {
           const removed = REMOVED_LIST_CATEGORIES.find((r) => r.name === category);
           throw new HarnessExitError(
@@ -217,6 +222,7 @@ export function registerInspectGroup(
         memoryDetail?: boolean;
         json?: boolean;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         if (options.since && options.sinceApply) {
           throw new HarnessExitError(
             "--since <ref> and --since-apply are mutually exclusive",

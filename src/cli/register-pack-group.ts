@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { packAdd, packList, packRemove, packReseed } from "./pack/index.js";
 import { runPackHookBranchProtectionCli } from "./pack/hook-branch-protection.js";
 import { HarnessExitError } from "./exit-codes.js";
+import { MANIFEST_FALLBACK, refuseEmptyPathOption } from "./register-gate-group.js";
 
 export function registerPackGroup(
   program: Command,
@@ -34,6 +35,7 @@ export function registerPackGroup(
           dryRun?: boolean;
         },
       ) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         const entry: Parameters<typeof packAdd>[0] = { name };
         if (options.source !== undefined) entry.source = options.source;
         if (options.disabled === true) entry.enabled = false;
@@ -67,6 +69,7 @@ export function registerPackGroup(
         name: string,
         options: { config?: string; dryRun?: boolean; force?: boolean },
       ) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         const result = await packRemove(name, {
           configPath: options.config,
           dryRun: options.dryRun,
@@ -102,6 +105,7 @@ export function registerPackGroup(
     .option("--dry-run", "print the unified diff and exit without writing")
     .action(
       async (name: string, options: { config?: string; dryRun?: boolean }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         const result = await packReseed(name, {
           configPath: options.config,
           dryRun: options.dryRun,
@@ -174,6 +178,7 @@ export function registerPackGroup(
         enabledOnly?: boolean;
         json?: boolean;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         const result = packList({
           ...(options.config !== undefined ? { configPath: options.config } : {}),
           ...(options.project !== undefined ? { project: options.project } : {}),

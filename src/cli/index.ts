@@ -31,7 +31,7 @@ import { registerOperatorLifecycle } from "./register-operator-lifecycle.js";
 import { registerInspectGroup } from "./register-inspect-group.js";
 import { registerSetupGroup } from "./register-setup-group.js";
 import { registerPackGroup } from "./register-pack-group.js";
-import { registerGateGroup } from "./register-gate-group.js";
+import { refuseUnreadArguments, registerGateGroup } from "./register-gate-group.js";
 
 export interface RunOptions {
   argv?: string[];
@@ -94,6 +94,13 @@ export function buildProgram(opts: RunOptions = {}): Command {
       const code = err.exitCode === 1 ? EX_USAGE : (err.exitCode ?? EX_USAGE);
       throw new HarnessExitError("", code);
     });
+
+  program.hook("preAction", (_program, command) => {
+    // The branch-protection hook answers unread arguments itself, with exit 2:
+    // an exit 64 from here would let a host run the tool call.
+    if (command.name() === "branch-protection" && command.parent?.name() === "hook") return;
+    refuseUnreadArguments(command);
+  });
 
   registerInspectGroup(program, { stdout, stderr }, opts);
 

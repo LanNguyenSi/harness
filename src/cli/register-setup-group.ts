@@ -23,7 +23,7 @@ import { detect as detectInit } from "./init/detect.js";
 import { init, isTemplate, KNOWN_TEMPLATES } from "./init/index.js";
 import { runInteractive } from "./init/interactive.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
-import { refuseEmptyPathOption } from "./register-gate-group.js";
+import { MANIFEST_FALLBACK, refuseEmptyPathOption } from "./register-gate-group.js";
 
 export function registerSetupGroup(
   program: Command,
@@ -58,6 +58,7 @@ export function registerSetupGroup(
         probe?: boolean;
         interactive?: boolean;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         if (options.probe && options.interactive) {
           throw new HarnessExitError(
             "--probe and --interactive are mutually exclusive",
@@ -161,6 +162,7 @@ export function registerSetupGroup(
   }
 
   async function runAdd(action: AddEntry, opts: { config?: string; dryRun?: boolean }): Promise<void> {
+    refuseEmptyPathOption(opts.config, "--config", MANIFEST_FALLBACK);
     const result = await add(action, { configPath: opts.config, dryRun: opts.dryRun });
     for (const w of result.warnings) {
       stderr(`warning: ${escapeControlCharsForDisplay(w)}\n`);
@@ -331,6 +333,8 @@ export function registerSetupGroup(
         json?: boolean;
         output?: string;
       }) => {
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
+        refuseEmptyPathOption(options.output, "--output", "stdout");
         const result = exportManifest({
           configPath: options.config,
           project: options.project,
@@ -363,6 +367,7 @@ export function registerSetupGroup(
     .option("--config <path>", "manifest path (default: ~/.harness/harness.yaml; legacy fallback ~/.claude/harness.yaml)")
     .option("--yes", "skip the confirmation prompt (for non-interactive use)")
     .action(async (file: string, options: { config?: string; yes?: boolean }) => {
+      refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
       const result = await adopt(file, { configPath: options.config, yes: options.yes });
       if (result.deadSettingsMcpNames.length > 0) {
         stderr(
@@ -477,7 +482,7 @@ export function registerSetupGroup(
         json?: boolean;
       }) => {
         refuseEmptyPathOption(options.codexConfig, "--codex-config", "~/.codex/config.toml");
-        refuseEmptyPathOption(options.config, "--config", "~/.harness/harness.yaml (legacy fallback ~/.claude/harness.yaml)");
+        refuseEmptyPathOption(options.config, "--config", MANIFEST_FALLBACK);
         refuseEmptyPathOption(options.target, "--target", "no target file (only harness.generated/ is written)");
         let runtime: Runtime | undefined;
         if (options.runtime !== undefined) {
