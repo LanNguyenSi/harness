@@ -146,12 +146,13 @@ export function registerPackGroup(
       project?: string;
       cwd?: string;
       runtime?: string;
-    }) => {
+    }, command: Command) => {
       const cliOpts: Parameters<typeof runPackHookBranchProtectionCli>[0] = {};
       if (options.config) cliOpts.configPath = options.config;
       if (options.project) cliOpts.project = options.project;
       if (options.cwd) cliOpts.cwd = options.cwd;
       if (options.runtime !== undefined) cliOpts.runtime = options.runtime;
+      cliOpts.unreadArguments = command.args;
       const result = await runPackHookBranchProtectionCli(cliOpts);
       if (result.exitCode !== 0) {
         throw new HarnessExitError("", result.exitCode);
