@@ -476,6 +476,8 @@ export function registerSetupGroup(
         json?: boolean;
       }) => {
         refuseEmptyPathOption(options.codexConfig, "--codex-config", "~/.codex/config.toml");
+        refuseEmptyPathOption(options.config, "--config", "~/.harness/harness.yaml (legacy fallback ~/.claude/harness.yaml)");
+        refuseEmptyPathOption(options.target, "--target", "no target file (only harness.generated/ is written)");
         let runtime: Runtime | undefined;
         if (options.runtime !== undefined) {
           if (!isRuntime(options.runtime)) {
@@ -687,9 +689,8 @@ export function registerSetupGroup(
                 anyChanged,
                 runtime: result.runtime,
                 // The printed `harness apply` commands load the manifest
-                // this call loaded: resolved as apply resolves it, where an
-                // empty value means the default manifest.
-                ...(options.config ? { configPath: path.resolve(options.config) } : {}),
+                // this call loaded, resolved as apply resolves it.
+                ...(options.config !== undefined ? { configPath: path.resolve(options.config) } : {}),
                 ...(options.project !== undefined ? { project: options.project } : {}),
                 // A relative path is printed absolute, resolved as
                 // --install resolves it, so the command works from any

@@ -169,6 +169,12 @@ argument unread changes nothing. The refusal comes before the manifest is
 read, so disabling the pack there does not lift it; correcting the hook line
 does.
 
+An empty `--config` or `--cwd` value in the hook line (most often an unset
+shell variable) is refused the same way, under either runtime: exit 2 and one
+line on stderr that names the flag, before the event and the manifest are
+read. Without the refusal the hook would judge by the default manifest or by
+the event's cwd. The line `harness apply` writes carries neither option.
+
 ## Configuration
 
 ```yaml

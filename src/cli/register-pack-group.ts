@@ -148,9 +148,10 @@ export function registerPackGroup(
       runtime?: string;
     }, command: Command) => {
       const cliOpts: Parameters<typeof runPackHookBranchProtectionCli>[0] = {};
-      if (options.config) cliOpts.configPath = options.config;
+      // An empty path is passed on, so the hook refuses it with its own exit 2.
+      if (options.config !== undefined) cliOpts.configPath = options.config;
       if (options.project) cliOpts.project = options.project;
-      if (options.cwd) cliOpts.cwd = options.cwd;
+      if (options.cwd !== undefined) cliOpts.cwd = options.cwd;
       if (options.runtime !== undefined) cliOpts.runtime = options.runtime;
       cliOpts.unreadArguments = command.args;
       const result = await runPackHookBranchProtectionCli(cliOpts);

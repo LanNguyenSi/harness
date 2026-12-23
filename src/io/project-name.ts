@@ -89,16 +89,10 @@ const PROJECT_NAME_CONTROL_CHARS_GLOBAL = new RegExp(PROJECT_NAME_CONTROL_CHARS.
  * skips the templated directory's lock entry instead of the raw value
  * being interpolated into the path this function stats, hashes and
  * writes into `harness.lock`.
- * `resolvePaths`, `substituteProject` and `buildLockEntries` are now all
- * guarded; one `{project}` sink is NOT: `generate-memory-index.ts`'s own
- * substitution still interpolates an operator-supplied `--project` value
- * into a path unvalidated, left unguarded (reached only via the explicit
- * `--project` CLI flag; see CHANGELOG.md for the reservation/follow-up).
- * That one call site calls this function nowhere, so it inherits NOTHING
- * from the control-character screen above either: a caller reading
- * this comment should not assume this function guards every
- * `{project}`-shaped sink in the codebase, for path escapes or for
- * control characters.
+ * Applied a FOURTH time at `generateMemoryIndex`'s own `{project}`
+ * substitution (`src/cli/apply/generate-memory-index.ts`): an invalid
+ * name there leaves the templated directory out of the generated
+ * MEMORY.md, so it reaches neither a path nor a warning.
  */
 export function isValidProjectName(name: string): boolean {
   if (name.length === 0) return false;

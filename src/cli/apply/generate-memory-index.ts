@@ -29,6 +29,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isValidProjectName } from "../../io/project-name.js";
 import type { Manifest } from "../../schema/index.js";
 
 export interface MemoryIndexEntry {
@@ -66,7 +67,7 @@ function resolveDirPath(
 ): string | null {
   let resolved = expandHome(dirPath, opts.homeDir);
   if (resolved.includes("{project}")) {
-    if (!opts.projectName) return null;
+    if (!opts.projectName || !isValidProjectName(opts.projectName)) return null;
     resolved = resolved.split("{project}").join(opts.projectName);
   }
   return resolved;
