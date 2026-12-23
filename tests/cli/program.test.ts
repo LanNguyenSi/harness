@@ -561,19 +561,29 @@ describe("CLI program: every command refuses unread arguments and empty path opt
   const HOOK = "pack hook branch-protection";
   // Arguments an action insists on that commander does not register as required.
   const NEEDED: Record<string, string[]> = { "add mcp": ["--command", "x"] };
+  // The placeholders of the value options that take no path. An option with any
+  // other placeholder is held to the refusal of an empty value, so a new one
+  // turns its row red until it is refused or listed here.
+  const NOT_A_PATH = new Set(
+    "<b> <bool> <c> <cmd> <e> <m> <n> <name> <pattern> <pillar> <r> <ref> <runtime> <src> <substr> <text> <v>".split(" "),
+  );
 
-  function leaves(command: Command, words: string[]): { words: string[]; command: Command }[] {
-    if (command.commands.length === 0) return [{ words, command }];
-    return command.commands.flatMap((c) => leaves(c, [...words, c.name()]));
+  function walk(command: Command, words: string[]): { words: string[]; command: Command }[] {
+    return [{ words, command }, ...command.commands.flatMap((c) => walk(c, [...words, c.name()]))];
   }
-  const all = leaves(buildProgram(), []);
+  // Commander has no public accessor for a command's action.
+  const hasAction = (c: Command): boolean => Boolean((c as unknown as { _actionHandler: unknown })._actionHandler);
+  const tree = walk(buildProgram(), []);
+  const all = tree.filter((t) => t.command.commands.length === 0);
   const rows = all
     .filter((l) => l.words.join(" ") !== HOOK)
     .map(({ words, command }) => {
       const name = words.join(" ");
       const required = command.options.filter((o) => o.mandatory).flatMap((o) => [o.long!, "x"]);
       const argv = [...words, ...command.registeredArguments.map(() => "x"), ...required, ...(NEEDED[name] ?? [])];
-      const paths = command.options.filter((o) => /<[^>]*(path|file|dir)[^>]*>/.test(o.flags));
+      const paths = command.options.filter(
+        (o) => (o.required || o.optional) && !NOT_A_PATH.has(/[<[].*/.exec(o.flags)![0]),
+      );
       return { name, argv, paths, hasRequired: required.length > 0 };
     });
 
@@ -615,6 +625,14 @@ describe("CLI program: every command refuses unread arguments and empty path opt
   it("the hook is in the tree and is the only command left out", () => {
     expect(all.map((l) => l.words.join(" "))).toContain(HOOK);
     expect(rows).toHaveLength(all.length - 1);
+  });
+
+  // The rows below are the commands without subcommands; an action on a group
+  // would be a command that no row runs.
+  it("only commands without subcommands have an action", () => {
+    expect(tree.filter((t) => hasAction(t.command)).map((t) => t.words.join(" "))).toEqual(
+      all.map((t) => t.words.join(" ")),
+    );
   });
 
   it.each(rows)("$name", async ({ argv, paths, hasRequired }) => {
