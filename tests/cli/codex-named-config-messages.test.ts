@@ -163,6 +163,94 @@ describe("installer refusals reached through apply", () => {
   });
 });
 
+describe("an installer refusal of `harness apply`, through the CLI", () => {
+  const originalCwd = process.cwd();
+
+  beforeEach(() => {
+    // The default manifest and Codex config of a throwaway home.
+    fs.mkdirSync(path.join(tmp, ".harness"));
+    fs.writeFileSync(path.join(tmp, ".harness", "harness.yaml"), "version: 1\n");
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("HARNESS_HOME", path.join(tmp, ".harness"));
+    process.chdir(tmp);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    vi.unstubAllEnvs();
+  });
+
+  /** The refusal as prose (stderr) and as `--json` (`error`). */
+  async function refusal(codexConfig: string, extra: string[]): Promise<{ prose: string; json: string }> {
+    fs.mkdirSync(path.dirname(codexConfig), { recursive: true });
+    fs.writeFileSync(codexConfig, SPLIT_BLOCK);
+    const call = async (more: string[]) => {
+      let out = "";
+      let err = "";
+      const code = await run({
+        argv: ["apply", "--runtime", "codex", "--install", "--codex-config", codexConfig, ...extra, ...more],
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: (s) => {
+          err += s;
+        },
+      });
+      expect(code).toBe(1);
+      return { out, err };
+    };
+    const prose = (await call([])).err;
+    const json = (JSON.parse((await call(["--json"])).out) as { error: string }).error;
+    return { prose, json };
+  }
+
+  /** A manifest at `relative` below the throwaway home. */
+  function manifestAt(relative: string): string {
+    fs.mkdirSync(path.join(tmp, path.dirname(relative)), { recursive: true });
+    fs.writeFileSync(path.join(tmp, relative), "version: 1\n");
+    return relative;
+  }
+
+  it.each([
+    ["no --config or --project: the command as before", null, [], () => ""],
+    ["a relative --config, printed absolute", "m.yaml", [], () => ` --config ${tmp}/m.yaml`],
+    ["--project alone", null, ["--project", "my app"], () => " --project 'my app'"],
+    [
+      "both, each needing quotes",
+      "m x/h.yaml",
+      ["--project", "my app"],
+      () => ` --config '${tmp}/m x/h.yaml' --project 'my app'`,
+    ],
+    ["a project name with a control character is left out", null, ["--project", "a\u001bb"], () => ""],
+  ] as [string, string | null, string[], () => string][])("%s", async (_title, config, extra, flags) => {
+    const args = config === null ? extra : ["--config", manifestAt(config), ...extra];
+    const { prose, json } = await refusal(spaced, args);
+    const command = `re-run \`${INSTALL} --codex-config ${spacedWord}${flags()}\`. `;
+    expect(prose).toContain(command);
+    expect(json).toContain(command);
+  });
+
+  it.each([
+    ["an LF in --codex-config", "c\nd/config.toml", null, [], "c\\u000Ad/config.toml"],
+    ["an ESC in --codex-config, after a quote", "it's\u001b/config.toml", null, [], "s\\u001B/config.toml"],
+    ["an ESC in --config", "c/config.toml", "m\u001bn/h.yaml", [], "m\\u001Bn/h.yaml"],
+    ["an LF in --config", "c/config.toml", "m\nn/h.yaml", [], "m\\u000An/h.yaml"],
+    ["a direction mark in --project", "c/config.toml", null, ["--project", "a\u200fb"], "a\\u200Fb"],
+  ] as [string, string, string | null, string[], string][])(
+    "%s: the value is shown escaped and no command is offered",
+    async (_title, codex, config, extra, shown) => {
+      const args = config === null ? extra : ["--config", manifestAt(config), ...extra];
+      const { prose, json } = await refusal(path.join(tmp, codex), args);
+      for (const text of [prose.replace(/\n$/, ""), json]) {
+        expect(text).not.toMatch(/[\u0000-\u001f\u200f]/);
+        expect(text).toContain(shown);
+        expect(text).toContain("no command is printed");
+        expect(text).not.toContain(`\`${INSTALL}`);
+      }
+    },
+  );
+});
+
 describe("installer refusals reached through the gate", () => {
   /** A config whose block lost its END marker. */
   function writeUnclosed(target: string): void {
@@ -380,6 +468,14 @@ describe("apply's next-steps hint, through the CLI", () => {
       await applyOutput(["--install", "--codex-config", typed()]);
       expect(fs.readFileSync(written(), "utf8")).toContain(CODEX_MANAGED_BEGIN);
     });
+  });
+
+  it("the generated Codex config has the same bytes whatever options name the call", async () => {
+    const generated = path.join(tmp, "harness.generated", "codex", "config.toml");
+    await applyOutput([]);
+    const plain = fs.readFileSync(generated);
+    await applyOutput(["--project", "my app", "--codex-config", spaced]);
+    expect(fs.readFileSync(generated).equals(plain)).toBe(true);
   });
 
   const CODEX_APPLY = ["--runtime", "codex"];
