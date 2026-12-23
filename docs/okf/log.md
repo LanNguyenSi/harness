@@ -4,6 +4,7 @@
 
 ## 2026-12-23
 
+- 2026-12-23T12:42:34Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after `harness apply` and the branch-protection hook refuse an empty path option and the memory index checks the project name. The parity page names the hook's refusal; two line citations moved on the kill-switch page, the ledger page only follows its sources.
 - 2026-12-23T12:07:29Z, re-stamp of `gate-kill-switch.md`, `codex-adapter-parity-gaps.md` against the refusal of unread arguments (`refuseUnreadArguments`); the gate page names it, the parity page needed no change.
 - 2026-12-23T09:24:07Z, re-stamp of `gate-kill-switch.md`, `codex-adapter-parity-gaps.md` The next steps of apply repeat --config and --project; citations of next-steps.ts re-pointed, the other claims of both docs re-read against the change.
 - 2026-12-23T08:38:56Z, re-stamp of `gate-kill-switch.md`, `codex-adapter-parity-gaps.md` after `gate` words the default without relying on the other options of the call, and for the branch-protection page. Read against `src/cli/register-gate-group.ts` (line count unchanged), `docs/CLI.md` and `docs/policy-packs/branch-protection.md` (it adds the refusal of unread arguments; the two passages the kill-switch doc cites hold): no statement changes.
