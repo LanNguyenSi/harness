@@ -331,7 +331,7 @@ BSD `sysexits.h` where applicable, extended with `1` where a linter-style failur
 | 69 | `EX_UNAVAILABLE` | an external process harness spawned failed (e.g. `diff --since` git calls) |
 | 70 | `EX_SOFTWARE` | unexpected internal failure; an override layer whose list shape conflicts with the base (section 8) currently exits 70 too |
 
-`harness pack hook branch-protection` follows its runtime contracts instead of sysexits: exit 0 with a JSON deny envelope blocks in Claude Code, exit 2 with the reason on stderr blocks in Codex. A call whose first two non-option words are `pack hook` that fails, for example on an unknown option or a missing argument, ends with exit 2 instead of 64 or 70, because a host lets the tool call run on any other non-zero code.
+`harness pack hook branch-protection` follows its runtime contracts instead of sysexits: exit 0 with a JSON deny envelope blocks in Claude Code, exit 2 with the reason on stderr blocks in Codex. A hook call that fails, for example on an unknown option or a missing argument, ends with exit 2 instead of 64 or 70 (a hook call: the first argument that names a command is `pack`, and the first later one that names a `pack` subcommand is `hook`), because a host lets the tool call run on any other non-zero code.
 
 ## 10. Implementation stack
 
