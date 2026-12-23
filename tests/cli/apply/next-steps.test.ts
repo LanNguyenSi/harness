@@ -304,6 +304,11 @@ describe("formatNextSteps", () => {
         `${RUN_AGAIN} \`--target .claude/settings.local.json --merge\` added.`,
       ],
     },
+    {
+      name: "two values in one call",
+      ctx: { runtime: "codex", codexInstallTarget: "/c\u001b.toml", project: "a\u200fb" },
+      shown: ["control characters in --codex-config /c\\u001B.toml and --project a\\u200Fb."],
+    },
   ] as const)(
     "a value with control characters is shown escaped and gets no command: $name",
     ({ ctx, shown }) => {
