@@ -15,7 +15,8 @@
 //
 // Output that cannot be written for another reason (a read-only descriptor, a
 // file that may not grow) is a failure of a verb, and changes nothing for a
-// hook.
+// hook. A write that only fits in part (a file size limit, a full disk) is
+// continued until the system names the error, and then counts the same way.
 //
 // These tests run dist/cli/main.js with piped stdio and a reader that starts
 // late or never, or with a descriptor that refuses the write. Build first (`npm run build`).
@@ -81,8 +82,11 @@ async function runWithSlowReader(opts: {
   stdoutFd?: number;
   /** Give the child this descriptor as stderr, instead of a pipe. */
   stderrFd?: number;
-  /** Run the child under a file size limit of 0, so a write to a file fails with EFBIG. */
-  noFileGrowth?: boolean;
+  /**
+   * Run the child under `ulimit -f` with this many units (512 or 1024 bytes,
+   * by shell), so a write past that size of a file fails with EFBIG.
+   */
+  fileSizeLimit?: number;
   extraEnv?: Record<string, string>;
   cwd: string;
   home: string;
@@ -107,7 +111,9 @@ async function runWithSlowReader(opts: {
     }
   }
   const argv = [process.execPath, ...nodeArgs, MAIN_JS, ...opts.args];
-  if (opts.noFileGrowth === true) argv.unshift("/bin/sh", "-c", 'ulimit -f 0 && exec "$0" "$@"');
+  if (opts.fileSizeLimit !== undefined) {
+    argv.unshift("/bin/sh", "-c", `ulimit -f ${opts.fileSizeLimit} && exec "$0" "$@"`);
+  }
   const child = spawn(argv[0] as string, argv.slice(1), {
     cwd: opts.cwd,
     stdio: ["pipe", opts.stdoutFd ?? "pipe", opts.stderrFd ?? "pipe"],
@@ -186,9 +192,9 @@ function oversizedManifest(dir: string): string {
  * A real repository with `branch` checked out (unborn). The default `master`
  * is protected, so a write inside it is refused.
  */
-function protectedRepo(branch = "master"): string {
-  const repo = path.join(tmpDir("harness-pipe-repo-"), "repo");
-  fs.mkdirSync(repo);
+function protectedRepo(branch = "master", subdir = "repo"): string {
+  const repo = path.join(tmpDir("harness-pipe-repo-"), subdir);
+  fs.mkdirSync(repo, { recursive: true });
   execFileSync("git", ["-c", `init.defaultBranch=${branch}`, "init", "-q"], {
     cwd: repo,
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
@@ -549,6 +555,14 @@ describe("stdout that cannot be written", () => {
   it.each([
     { name: "describe, stdout read-only", args: describeArgs, sink: "r" as const, code: 1, message: /EBADF/ },
     { name: "describe, stdout a file that may not grow", args: describeArgs, sink: "w" as const, code: 1, message: /EFBIG/ },
+    // Nothing but the empty write of the drain reaches stdout here.
+    {
+      name: "export to a file, stdout read-only",
+      args: () => ["export", "--config", packManifest(), "-o", path.join(tmpDir("harness-pipe-out-"), "o.yaml")],
+      sink: "r" as const,
+      code: 1,
+      message: /EBADF/,
+    },
     { name: "an unknown verb keeps its code, stdout read-only", args: () => ["no-such-verb"], sink: "r" as const, code: 64 },
   ])(
     "$name: exit $code",
@@ -557,7 +571,7 @@ describe("stdout that cannot be written", () => {
       const run = await runWithSlowReader({
         args: args(),
         stdoutFd: fileFd(dir, sink),
-        noFileGrowth: sink === "w",
+        fileSizeLimit: sink === "w" ? 0 : undefined,
         cwd: dir,
         home: dir,
       });
@@ -569,7 +583,7 @@ describe("stdout that cannot be written", () => {
       if (message === undefined) {
         expect(text).not.toContain("could not write to stdout");
       } else {
-        expect(text).toMatch(/^harness: could not write to stdout.*\n$/);
+        expect(text).toMatch(/^(wrote .*\n)?harness: could not write to stdout.*\n$/);
         expect(text).toMatch(message);
       }
     },
@@ -632,6 +646,122 @@ describe("stdout that cannot be written", () => {
       expect(run.signal).toBeNull();
       expect(run.code).toBe(code);
       expect(run.stderr.toString("utf8")).not.toContain("harness: could not write to stdout");
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe("stdout that takes only part of the output", () => {
+  /** A manifest whose export is far larger than any file size limit used here. */
+  function largeManifest(): string {
+    const configPath = path.join(tmpDir("harness-pipe-cfg-large-"), "harness.yaml");
+    const tools = Array.from({ length: 3000 }, (_, i) => `      - Tool${i}\n`).join("");
+    fs.writeFileSync(configPath, `version: 1\ntools:\n  builtin:\n    known:\n${tools}`);
+    return configPath;
+  }
+
+  async function exportWhole(configPath: string, dir: string): Promise<Buffer> {
+    const run = await runWithSlowReader({ args: ["export", "--config", configPath], cwd: dir, home: dir });
+    expect(run.code).toBe(0);
+    expect(run.stdout.length).toBeGreaterThan(8 * 1024);
+    return run.stdout;
+  }
+
+  it(
+    "export under a file size limit: exit 1, the error on stderr, the part that fitted in the file",
+    async () => {
+      const dir = tmpDir("harness-pipe-partial-");
+      const configPath = largeManifest();
+      const whole = await exportWhole(configPath, dir);
+      const run = await runWithSlowReader({
+        args: ["export", "--config", configPath],
+        stdoutFd: fileFd(dir, "w"),
+        fileSizeLimit: 8,
+        cwd: dir,
+        home: dir,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(1);
+      expect(run.stderr.toString("utf8")).toMatch(/^harness: could not write to stdout \(EFBIG.*\n$/);
+      const written = fs.readFileSync(path.join(dir, "sink-w"));
+      expect(written.length).toBeGreaterThan(0);
+      expect(written.length).toBeLessThan(whole.length);
+      expect(whole.subarray(0, written.length).equals(written)).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // The system takes each write only in part, or not at all, without an error.
+  // A preload stands in for it at fs.writeSync, for descriptor 1 only.
+  it.each([
+    { name: "pieces of 1000 bytes: all of it, exit 0", piece: 1000, code: 0 },
+    { name: "no byte at all: exit 1", piece: 0, code: 1 },
+  ])(
+    "writes without an error, $name",
+    async ({ piece, code }) => {
+      const dir = tmpDir("harness-pipe-pieces-");
+      const preload = path.join(dir, "short-writes.cjs");
+      fs.writeFileSync(
+        preload,
+        [
+          'const fs = require("node:fs");',
+          "const real = fs.writeSync;",
+          "fs.writeSync = (fd, buf, offset = 0, ...rest) => {",
+          "  if (fd !== 1) return real(fd, buf, offset, ...rest);",
+          `  return ${piece} === 0 ? 0 : real(fd, buf, offset, Math.min(${piece}, buf.length - offset));`,
+          "};",
+          'require("node:module").syncBuiltinESMExports();',
+        ].join("\n"),
+      );
+      const configPath = largeManifest();
+      const whole = await exportWhole(configPath, dir);
+      const run = await runWithSlowReader({
+        args: ["export", "--config", configPath],
+        stdoutFd: fileFd(dir, "w"),
+        extraEnv: { NODE_OPTIONS: `--require ${preload}` },
+        cwd: dir,
+        home: dir,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(code);
+      const written = fs.readFileSync(path.join(dir, "sink-w"));
+      if (code === 0) {
+        expect(written.equals(whole)).toBe(true);
+        expect(run.stderr.length).toBe(0);
+      } else {
+        expect(written.length).toBe(0);
+        expect(run.stderr.toString("utf8")).toMatch(/^harness: could not write to stdout \(no progress.*\n$/);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "claude-code block whose envelope fits only in part: exit 2",
+    async () => {
+      // A long path, so that the envelope is longer than one unit of the limit.
+      const repo = protectedRepo("master", path.join("r".repeat(200), "r".repeat(200)));
+      const envelope = goldenEnvelope(repo);
+      expect(Buffer.byteLength(envelope)).toBeGreaterThan(1024);
+      const dir = tmpDir("harness-pipe-partial-hook-");
+      const run = await runWithSlowReader({
+        args: ["pack", "hook", "branch-protection", "--config", packManifest()],
+        stdin: writeEventIn(repo),
+        stdoutFd: fileFd(dir, "w"),
+        fileSizeLimit: 1,
+        cwd: repo,
+        home: repo,
+      });
+      expect(run.hung).toBe(false);
+      expect(run.signal).toBeNull();
+      expect(run.code).toBe(2);
+      expect(run.stderr.toString("utf8")).toContain("the block envelope could not be written to stdout (EFBIG");
+      const written = fs.readFileSync(path.join(dir, "sink-w"), "utf8");
+      expect(written.length).toBeGreaterThan(0);
+      expect(written.length).toBeLessThan(envelope.length);
+      expect(envelope.startsWith(written)).toBe(true);
     },
     TEST_TIMEOUT_MS,
   );

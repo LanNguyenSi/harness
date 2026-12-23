@@ -1,3 +1,6 @@
+import { fstatSync, writeSync } from "node:fs";
+import type { Writable } from "node:stream";
+
 /**
  * How long the process waits for stdout and stderr to accept what is queued
  * before it exits anyway, in ms. A hook runs under a host budget and a hook
@@ -64,16 +67,45 @@ export function tolerateClosedStdio(
 }
 
 /**
+ * Node writes a stdout that is a file through a stream that calls writeSync
+ * once and ignores the count, so a write that only fitted in part (a full disk,
+ * a file size limit) looks complete. Write on until every byte is out or the
+ * system names the error. Pipes and terminals are left as they are.
+ */
+function writeWholeToFile(stream: Writable, fd: number): void {
+  if (!fstatSync(fd).isFile()) return;
+  stream._write = (chunk: Buffer, _encoding, callback) => {
+    try {
+      let offset = 0;
+      // At least one call, also for an empty chunk, as Node does it.
+      do {
+        const written = writeSync(fd, chunk, offset);
+        offset += written;
+        if (written === 0 && offset < chunk.length) {
+          throw new Error(`no progress, ${chunk.length - offset} bytes not written`);
+        }
+      } while (offset < chunk.length);
+    } catch (err) {
+      callback(err as Error);
+      return;
+    }
+    callback();
+  };
+}
+
+/**
  * For the binary's entry point, before run(): listen for write errors on
  * stdout and stderr, so none of them is an uncaught exception, however early
  * it is emitted. The returned function gives the first error that means output
  * on stdout was not written, or undefined. A reader that has gone (EPIPE) is
  * not such an error, an error of stderr is never reported, and nothing is
- * reported for a stdout that a caller of tolerateClosedStdio holds.
+ * reported for a stdout that a caller of tolerateClosedStdio holds. A stdout
+ * that is a file also gets every byte or an error (writeWholeToFile).
  */
 export function watchStdio(): () => Error | undefined {
   const { stdout, stderr } = process;
   let failure: Error | undefined;
+  writeWholeToFile(stdout, stdout.fd);
   stdout.on("error", (err: NodeJS.ErrnoException) => {
     if (err.code !== "EPIPE") failure ??= err;
   });
