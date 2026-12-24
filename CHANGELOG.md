@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-24
+
 ### Security
 
 - `harness add mcp`, `add cli`, `add skill` and `add hook` now refuse a name that starts with `-` (behind a `--`, so the parser hands it over as the name) with exit `64` and one stderr line naming the value, escaped, before anything is read or written, also with `--dry-run`. Before, the entry was written and the command exited `0`. `remove` still removes such an entry, and `adopt` still takes over existing entries of that name. (#837)
