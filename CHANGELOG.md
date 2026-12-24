@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `harness add mcp`, `add cli`, `add skill` and `add hook` now refuse a name that starts with `-` (behind a `--`, so the parser hands it over as the name) with exit `64` and one stderr line naming the value, escaped, before anything is read or written, also with `--dry-run`. Before, the entry was written and the command exited `0`. `remove` still removes such an entry, and `adopt` still takes over existing entries of that name.
+
+### Fixed
+
+- The prose result lines of `harness apply` now print control characters of a path or of a name from a config file visibly as `\uXXXX` escapes instead of sending them to the terminal: the target-exists refusal, the dry-run and applied file lists, the merge summary, wrote target, already in sync, backup and lock lines, and the Codex install lines. Text without such characters prints as before, and `--json` keeps the raw values.
+
 ## [2.5.0] - 2026-12-23
 
 ### Security

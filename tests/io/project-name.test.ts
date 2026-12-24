@@ -21,6 +21,22 @@ describe("sanitizeProjectForDisplay (task e904f25a)", () => {
   });
 });
 
+describe("project-name control ranges: first and last code point, neighbours outside", () => {
+  it.each([
+    { code: 0x0000, control: true },
+    { code: 0x001f, control: true },
+    { code: 0x0020, control: false },
+    { code: 0x007f, control: true },
+    { code: 0x007e, control: false },
+    { code: 0x009f, control: true },
+    { code: 0x00a0, control: false },
+  ])("U+$code: validation and display form agree ($control)", ({ code, control }) => {
+    const name = `a${String.fromCharCode(code)}b`;
+    expect(isValidProjectName(name)).toBe(!control);
+    expect(sanitizeProjectForDisplay(name)).toBe(control ? "ab" : name);
+  });
+});
+
 describe("isValidProjectName: control characters (task e904f25a)", () => {
   it("rejects a name carrying a control character, so no sink and no renderer downstream ever sees one", () => {
     // Rejecting at the SOURCE, rather than escaping at each rendering

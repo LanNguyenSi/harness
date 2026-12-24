@@ -1,5 +1,37 @@
 import { describe, expect, it } from "vitest";
+import { nameManifestInRefusal } from "../../../src/cli/apply/next-steps.js";
 import { formatNextSteps } from "../../../src/cli/apply/next-steps.js";
+import { CODEX_INSTALL_COMMAND } from "../../../src/cli/gate/codex-snapshot.js";
+import { SAFE_WORD_CHARS, shellQuote } from "../../../src/cli/shell-quote.js";
+
+describe("nameManifestInRefusal", () => {
+  it("keeps the call's options when shellQuote leaves the config path bare", () => {
+    // Built through shellQuote, as the installer builds it: widening the
+    // bare-word class widens both sides together, so a bare form the
+    // pattern no longer recognised would drop the call's options.
+    const message = `refused: run \`${CODEX_INSTALL_COMMAND} --codex-config ${shellQuote("/c=x.toml")}\` instead`;
+    const named = nameManifestInRefusal(message, { configPath: "/m.yaml", project: "p" });
+    expect(named).toContain(
+      `\`${CODEX_INSTALL_COMMAND} --codex-config ${shellQuote("/c=x.toml")} --config /m.yaml --project p\``,
+    );
+  });
+
+  // Every character shellQuote leaves bare must be recognised in a bare
+  // --codex-config word, or widening the class would drop the options.
+  it.each([...SAFE_WORD_CHARS])(
+    "recognises a bare --codex-config word carrying %j",
+    (ch) => {
+      const word = `/c${ch}x.toml`;
+      const named = nameManifestInRefusal(
+        `refused: run \`${CODEX_INSTALL_COMMAND} --codex-config ${word}\` instead`,
+        { configPath: "/m.yaml", project: "p" },
+      );
+      expect(named).toContain(
+        `\`${CODEX_INSTALL_COMMAND} --codex-config ${word} --config /m.yaml --project p\``,
+      );
+    },
+  );
+});
 
 describe("formatNextSteps", () => {
   it("default (no --target) recommends the user-global merge first and warns nothing is wired yet", () => {

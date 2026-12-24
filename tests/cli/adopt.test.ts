@@ -492,6 +492,16 @@ describe("adopt — MCP server adoption", () => {
     });
   });
 
+  it("takes over an existing entry whose name starts with `-`", async () => {
+    writeSettings({});
+    writeRegistry({ "-x": { command: "node", args: ["/opt/x.js"] } });
+    const r = await runAdopt(settingsPath, { configPath: manifestPath, yes: true });
+    expect(r.outcome).toBe("applied");
+    expect(r.adoptedMcpNames).toEqual(["-x"]);
+    const m = readManifest() as { tools: { mcp: { name: string }[] } };
+    expect(m.tools.mcp.map((e) => e.name)).toContain("-x");
+  });
+
   it("replaces an existing tools.mcp entry when the registry content differs", async () => {
     // Hand-write a manifest with one MCP entry; the effective registry then
     // describes the same name with different command tokens.

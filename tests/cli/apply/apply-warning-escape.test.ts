@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 import { apply } from "../../../src/cli/apply/index.js";
 import { run } from "../../../src/cli/index.js";
-import { CODEX_SNAPSHOT_BASENAME_PREFIX } from "../../../src/cli/gate/codex-snapshot.js";
+import { CODEX_SNAPSHOT_BASENAME_PREFIX, listCodexSnapshots } from "../../../src/cli/gate/codex-snapshot.js";
 
 // Built from escapes only (check:no-raw-control-bytes): the real newline
 // and ESC characters exist only in memory, never in this source file.
@@ -152,5 +152,116 @@ describe("harness apply escapes control characters in printed warnings", () => {
     expect(r.err).toContain("\\u000Awarning: forged\\u001B[31m");
     expect(r.err).not.toContain("\u001b");
     expect(r.err).not.toContain("\nwarning: forged");
+  });
+});
+
+describe("harness apply escapes control characters in prose result lines", () => {
+  function minimalManifest(hooks: unknown[] = []): Record<string, unknown> {
+    return {
+      version: 1,
+      tools: { mcp: [], cli: [], skills: { enabled: [], source_dirs: [] }, builtin: { known: [] } },
+      memory: { directories: [] },
+      hooks,
+      policies: [],
+      policy_packs: [],
+    };
+  }
+
+  async function cli(argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+    let stdout = "";
+    let stderr = "";
+    const code = await run({
+      argv,
+      stdout: (s) => {
+        stdout += s;
+      },
+      stderr: (s) => {
+        stderr += s;
+      },
+    });
+    return { stdout, stderr, code };
+  }
+
+  it("dry-run and applied file lists and the lock line escape a line break in the manifest directory", async () => {
+    const dir = path.join(tmpHome, "bad\nname");
+    fs.mkdirSync(dir, { recursive: true });
+    const manifestPath = path.join(dir, "harness.yaml");
+    fs.writeFileSync(manifestPath, yamlStringify(minimalManifest()));
+    const dry = await cli(["apply", "--config", manifestPath, "--dry-run"]);
+    expect(dry.code).toBe(0);
+    expect(dry.stdout).toContain("bad\\u000Aname");
+    expect(dry.stdout).not.toContain("bad\nname");
+    const real = await cli(["apply", "--config", manifestPath]);
+    expect(real.code).toBe(0);
+    expect(real.stdout).toContain("bad\\u000Aname");
+    expect(real.stdout).toContain("harness.lock written to ");
+    expect(real.stdout).not.toContain("bad\nname");
+  });
+
+  it("the target-exists refusal escapes the target path on one stderr line", async () => {
+    const dir = path.join(tmpHome, "bad\nname");
+    fs.mkdirSync(dir, { recursive: true });
+    const manifestPath = path.join(dir, "harness.yaml");
+    fs.writeFileSync(manifestPath, yamlStringify(minimalManifest()));
+    const target = path.join(dir, "target.json");
+    fs.writeFileSync(target, "{}\n");
+    const r = await cli(["apply", "--config", manifestPath, "--target", target]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.split("\n").filter((l) => l.length > 0)).toHaveLength(1);
+    expect(r.stderr).toContain("bad\\u000Aname");
+    expect(r.stderr).not.toContain("bad\nname");
+  });
+
+  it("wrote target, merge summary and backup lines escape the target path", async () => {
+    const dir = path.join(tmpHome, "bad\nname");
+    fs.mkdirSync(dir, { recursive: true });
+    const manifestPath = path.join(dir, "harness.yaml");
+    fs.writeFileSync(manifestPath, yamlStringify(minimalManifest()));
+    const target = path.join(dir, "target.json");
+    const forced = await cli(["apply", "--config", manifestPath, "--target", target, "--force"]);
+    expect(forced.code).toBe(0);
+    expect(forced.stdout).toContain("wrote target: ");
+    expect(forced.stdout).toContain("bad\\u000Aname");
+    expect(forced.stdout).not.toContain("bad\nname");
+    const written = JSON.parse(fs.readFileSync(target, "utf8")) as Record<string, unknown>;
+    written.extra = 1;
+    fs.writeFileSync(target, JSON.stringify(written));
+    const merged = await cli(["apply", "--config", manifestPath, "--target", target, "--merge"]);
+    expect(merged.code).toBe(0);
+    expect(merged.stdout).toContain("merged into ");
+    expect(merged.stdout).toContain("bad\\u000Aname");
+    expect(merged.stdout).toContain("backup written to ");
+    expect(merged.stdout).not.toContain("bad\nname");
+  });
+
+  it("Codex install lines escape the config path, hook ids and retired snapshots; --json keeps raw values", async () => {
+    const codexDir = path.join(tmpHome, "co\ndex");
+    fs.mkdirSync(codexDir, { recursive: true });
+    const codexConfig = path.join(codexDir, "config.toml");
+    fs.writeFileSync(codexConfig, 'model = "x"\n');
+    const manifestPath = path.join(tmpHome, "harness.yaml");
+    const hook = { name: "g\nx", event: "PreToolUse", match: "Bash", command: "/usr/bin/true one", blocking: "hard", budget_ms: 2000 };
+    fs.writeFileSync(manifestPath, yamlStringify(minimalManifest([hook])));
+    const installArgs = ["apply", "--config", manifestPath, "--runtime", "codex", "--install", "--codex-config", codexConfig];
+    const dry = await cli([...installArgs, "--dry-run"]);
+    expect(dry.code).toBe(0);
+    expect(dry.stdout).toContain("co\\u000Adex/config.toml (Codex install)");
+    expect(dry.stdout).not.toContain("co\ndex");
+    const asJson = await cli([...installArgs, "--json"]);
+    expect(asJson.code).toBe(0);
+    const parsed = JSON.parse(asJson.stdout) as { codexConfigInstall?: { configPath?: string } };
+    expect(parsed.codexConfigInstall?.configPath).toBe(codexConfig);
+    const disable = await cli(["gate", "disable", "--runtime", "codex", "--config", codexConfig, "--matcher", "Bash"]);
+    expect(disable.code).toBe(0);
+    expect(listCodexSnapshots(codexDir)).toHaveLength(1);
+    fs.writeFileSync(manifestPath, yamlStringify(minimalManifest()));
+    const again = await cli(installArgs);
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain("removed hook block: g");
+    expect(again.stdout).toContain("retired gate snapshot as ");
+    expect(again.stdout).toContain("co\\u000Adex");
+    expect(again.stdout).not.toContain("co\ndex");
+    expect(again.stdout).not.toContain("g\nx");
   });
 });
