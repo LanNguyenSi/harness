@@ -5,7 +5,7 @@ import { CODEX_INSTALL_COMMAND } from "../../../src/cli/gate/codex-snapshot.js";
 import { SAFE_WORD_CHARS, shellQuote } from "../../../src/cli/shell-quote.js";
 
 describe("nameManifestInRefusal", () => {
-  it("keeps the call's options when shellQuote leaves the config path bare", () => {
+  it("keeps the call's options whatever form shellQuote gives the config path", () => {
     // Built through shellQuote, as the installer builds it: widening the
     // bare-word class widens both sides together, so a bare form the
     // pattern no longer recognised would drop the call's options.

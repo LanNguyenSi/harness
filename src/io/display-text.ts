@@ -125,7 +125,9 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * Printed raw on purpose: the merge summary `apply` returns, which the
  * init wizard relays as a multi-line block (the prose `harness apply`
  * itself escapes it at the print site, as it does its other result
- * lines); fixed text and enum values such as package names and probe
+ * lines); the diff text of a drift refusal, which is file content with
+ * its own line breaks printed under the escaped `drift detected in ...`
+ * heading; fixed text and enum values such as package names and probe
  * kinds; and the plain result lines of `harness add` and `export`
  * (written file paths and diffs), whose warning lines are escaped above; the
  * `value` of each wizard checkbox choice (the runtime id the wizard reads

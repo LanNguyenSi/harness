@@ -23,14 +23,14 @@ describe("sanitizeProjectForDisplay (task e904f25a)", () => {
 
 describe("project-name control ranges: first and last code point, neighbours outside", () => {
   it.each([
-    { code: 0x0000, control: true },
-    { code: 0x001f, control: true },
-    { code: 0x0020, control: false },
-    { code: 0x007f, control: true },
-    { code: 0x007e, control: false },
-    { code: 0x009f, control: true },
-    { code: 0x00a0, control: false },
-  ])("U+$code: validation and display form agree ($control)", ({ code, control }) => {
+    { label: "U+0000", code: 0x0000, control: true },
+    { label: "U+001F", code: 0x001f, control: true },
+    { label: "U+0020", code: 0x0020, control: false },
+    { label: "U+007F", code: 0x007f, control: true },
+    { label: "U+007E", code: 0x007e, control: false },
+    { label: "U+009F", code: 0x009f, control: true },
+    { label: "U+00A0", code: 0x00a0, control: false },
+  ])("$label: validation and display form agree ($control)", ({ code, control }) => {
     const name = `a${String.fromCharCode(code)}b`;
     expect(isValidProjectName(name)).toBe(!control);
     expect(sanitizeProjectForDisplay(name)).toBe(control ? "ab" : name);
