@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-24T09:35:01Z, Name refusal of harness add and escaped result lines of harness apply checked against both docs: no claim changed. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
+
 ## 2026-12-23
 
 - 2026-12-23T17:10:33Z, re-stamp of `codex-adapter-parity-gaps.md`, `evidence-ledger-trust-boundary.md`, `gate-kill-switch.md` after a branch-protection hook line that the command-line parser rejects, or that fails with an unexpected error, ends with exit `2`. The block contract on the parity page and the claims of the ledger page hold; two citations into the pack page moved by one line on the kill-switch page.
