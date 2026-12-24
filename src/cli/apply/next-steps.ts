@@ -28,7 +28,7 @@ import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { sanitizeProjectForDisplay } from "../../io/project-name.js";
 import type { Runtime } from "../../policy-packs/index.js";
 import { CODEX_INSTALL_COMMAND, codexConfigFlag } from "../gate/codex-snapshot.js";
-import { shellQuote } from "../shell-quote.js";
+import { SAFE_WORD_CHARS, shellQuote } from "../shell-quote.js";
 
 export interface NextStepsContext {
   /** Set when --target was passed and the target file was actually written. */
@@ -143,7 +143,7 @@ function commandRefusedNote(
 /** The installer's backtick-quoted install command, with the `--codex-config`
  * word `shellQuote` gave it when the call named a config. */
 const REFUSAL_COMMAND = new RegExp(
-  `\`${CODEX_INSTALL_COMMAND}( --codex-config (?:'[^']*'|\\\\'|[A-Za-z0-9_@+:,./-])+)?\``,
+  `\`${CODEX_INSTALL_COMMAND}( --codex-config (?:'[^']*'|\\\\'|[${SAFE_WORD_CHARS}])+)?\``,
   "g",
 );
 

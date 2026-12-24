@@ -8,6 +8,7 @@ Every command refuses, with exit `64`, one stderr line and nothing on stdout, a 
 
 - Arguments it did not read: everything after a `--` (also a `--` before the command or subcommand word), or a stray word. The line lists them; the command's own positional arguments are not among them, and a `--` that leaves nothing unread changes nothing. Behind a `--`, a required option is unread too, and the line may then name it as missing instead.
 - An empty value for a path option (`--config`, `--output` and the like, also written `--config=`), most often an unset shell variable. The line names the flag and what leaving it out would mean.
+- A name that starts with `-` given to `harness add mcp`, `add cli`, `add skill` or `add hook` (behind a `--`, so the parser hands it over as the name). The line names the value, escaped; nothing is read or written, also with `--dry-run`. `remove` still removes such an entry, and `adopt` still takes over existing entries of that name.
 
 The one exception is the `harness pack hook branch-protection` hook, which refuses both with its own text and exit `2` (see [Hook entrypoints](#hook-entrypoints)), because a `64` would let the runtime run the tool call.
 

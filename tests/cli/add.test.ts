@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { run } from "../../src/cli/index.js";
 import { add } from "../../src/cli/add/index.js";
 import { applyAdd } from "../../src/cli/add/mutate.js";
 import { init } from "../../src/cli/init/index.js";
@@ -310,6 +311,62 @@ describe("add — asset gate baseline diff", () => {
     );
     expect(result.applied).toBe(true);
     expect(result.warnings).toEqual([]);
+  });
+});
+
+describe("add CLI — a name that starts with `-` is a lost option", () => {
+  async function runCli(argv: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+    let stdout = "";
+    let stderr = "";
+    const code = await run({
+      argv,
+      stdout: (s) => {
+        stdout += s;
+      },
+      stderr: (s) => {
+        stderr += s;
+      },
+    });
+    return { stdout, stderr, code };
+  }
+
+  it.each([
+    { label: "skill", build: (cfg: string) => ["add", "skill", "--config", cfg, "--", "--dry-run"], name: "--dry-run" },
+    { label: "skill with --dry-run", build: (cfg: string) => ["add", "skill", "--config", cfg, "--dry-run", "--", "-x"], name: "-x" },
+    { label: "mcp", build: (cfg: string) => ["add", "mcp", "--command", "foo", "--config", cfg, "--", "--dry-run"], name: "--dry-run" },
+    { label: "cli", build: (cfg: string) => ["add", "cli", "--binary", "git", "--config", cfg, "--", "--required"], name: "--required" },
+    {
+      label: "hook",
+      build: (cfg: string) => ["add", "hook", "--event", "SessionStart", "--command", "true", "--config", cfg, "--", "--blocking"],
+      name: "--blocking",
+    },
+  ])("$label: refuses with exit 64, one stderr line naming the value, manifest untouched", async ({ build, name }) => {
+    const argv = build(manifestPath);
+    const before = fs.readFileSync(manifestPath, "utf8");
+    const r = await runCli(argv);
+    expect(r.code).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.split("\n").filter((l) => l.length > 0)).toHaveLength(1);
+    expect(r.stderr).toContain(`"${name}"`);
+    expect(fs.readFileSync(manifestPath, "utf8")).toBe(before);
+  });
+
+  it("names a control-character name escaped, on one line", async () => {
+    const before = fs.readFileSync(manifestPath, "utf8");
+    const r = await runCli(["add", "skill", "--config", manifestPath, "--", "-\u000Afoo"]);
+    expect(r.code).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.split("\n").filter((l) => l.length > 0)).toHaveLength(1);
+    expect(r.stderr).toContain("-\\u000Afoo");
+    expect(fs.readFileSync(manifestPath, "utf8")).toBe(before);
+  });
+
+  it("remove still removes an entry whose name starts with `-`", async () => {
+    await add({ type: "skill", entry: "-x" }, { configPath: manifestPath });
+    const r = await runCli(["remove", "skill", "--config", manifestPath, "--", "-x"]);
+    expect(r.code).toBe(0);
+    const m = readManifest() as { tools?: { skills?: { enabled?: string[] } } };
+    expect(m.tools?.skills?.enabled).not.toContain("-x");
   });
 });
 

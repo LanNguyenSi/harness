@@ -162,6 +162,13 @@ export function registerSetupGroup(
   }
 
   async function runAdd(action: AddEntry, opts: { config?: string; dryRun?: boolean }): Promise<void> {
+    const name = typeof action.entry === "string" ? action.entry : action.entry.name;
+    if (name.startsWith("-")) {
+      throw new HarnessExitError(
+        `harness add: name "${escapeControlCharsForDisplay(name)}" starts with "-", so it would be read as an option; use a name that does not start with "-"`,
+        EX_USAGE,
+      );
+    }
     refuseEmptyPathOption(opts.config, "--config", MANIFEST_FALLBACK);
     const result = await add(action, { configPath: opts.config, dryRun: opts.dryRun });
     for (const w of result.warnings) {
@@ -583,7 +590,7 @@ export function registerSetupGroup(
 
         if (result.outcome === "target-exists-refuse") {
           stderr(
-            `target ${result.targetPath} exists; pass --merge to merge into it, or --force to overwrite\n`,
+            `target ${escapeControlCharsForDisplay(result.targetPath ?? "")} exists; pass --merge to merge into it, or --force to overwrite\n`,
           );
           throw new HarnessExitError("", EX_FAIL);
         }
@@ -631,55 +638,55 @@ export function registerSetupGroup(
         } else if (result.outcome === "would-apply") {
           stdout(`would apply ${changedFiles.length} file(s):\n`);
           for (const f of changedFiles) {
-            stdout(`  ${f.path}\n`);
+            stdout(`  ${escapeControlCharsForDisplay(f.path)}\n`);
           }
           if (result.codexConfigInstall?.changed) {
-            stdout(`  ${result.codexConfigInstall.configPath} (Codex install)\n`);
+            stdout(`  ${escapeControlCharsForDisplay(result.codexConfigInstall.configPath)} (Codex install)\n`);
             for (const id of result.codexConfigInstall.removedHookIds) {
-              stdout(`    removing hook block: ${id}\n`);
+              stdout(`    removing hook block: ${escapeControlCharsForDisplay(id)}\n`);
             }
             for (const section of result.codexConfigInstall.foreignSectionsPreserved) {
-              stdout(`    preserving foreign section: ${section}\n`);
+              stdout(`    preserving foreign section: ${escapeControlCharsForDisplay(section)}\n`);
             }
           }
         } else {
           stdout(`applied ${changedFiles.length} file(s):\n`);
           for (const f of changedFiles) {
-            stdout(`  ${f.path}\n`);
+            stdout(`  ${escapeControlCharsForDisplay(f.path)}\n`);
           }
           if (result.targetPath && (result.targetWritten || result.targetInSync)) {
             if (result.targetWritten) {
               if (result.targetMergeSummary) {
-                stdout(`${result.targetMergeSummary}\n`);
+                stdout(`${escapeControlCharsForDisplay(result.targetMergeSummary)}\n`);
               } else {
-                stdout(`wrote target: ${result.targetPath}\n`);
+                stdout(`wrote target: ${escapeControlCharsForDisplay(result.targetPath)}\n`);
               }
               if (result.targetBackupPath) {
-                stdout(`backup written to ${result.targetBackupPath}\n`);
+                stdout(`backup written to ${escapeControlCharsForDisplay(result.targetBackupPath)}\n`);
               }
             } else {
               // Idempotent re-apply: the merge was a no-op because the
               // target already held the merged content. Report it as
               // success, not silence.
-              stdout(`target already in sync: ${result.targetPath}\n`);
+              stdout(`target already in sync: ${escapeControlCharsForDisplay(result.targetPath)}\n`);
             }
           }
           if (result.codexConfigInstall?.written) {
-            stdout(`${result.codexConfigInstall.summary}\n`);
+            stdout(`${escapeControlCharsForDisplay(result.codexConfigInstall.summary)}\n`);
             for (const id of result.codexConfigInstall.removedHookIds) {
-              stdout(`  removed hook block: ${id}\n`);
+              stdout(`  removed hook block: ${escapeControlCharsForDisplay(id)}\n`);
             }
             for (const section of result.codexConfigInstall.foreignSectionsPreserved) {
-              stdout(`  preserved foreign section: ${section}\n`);
+              stdout(`  preserved foreign section: ${escapeControlCharsForDisplay(section)}\n`);
             }
             if (result.codexConfigInstall.backupPath) {
-              stdout(`backup written to ${result.codexConfigInstall.backupPath}\n`);
+              stdout(`backup written to ${escapeControlCharsForDisplay(result.codexConfigInstall.backupPath)}\n`);
             }
             for (const retired of result.codexConfigInstall.supersededSnapshots ?? []) {
-              stdout(`retired gate snapshot as ${retired}: the install replaced the hooks block it was taken from\n`);
+              stdout(`retired gate snapshot as ${escapeControlCharsForDisplay(retired)}: the install replaced the hooks block it was taken from\n`);
             }
           }
-          stdout(`harness.lock written to ${result.lockPath}\n`);
+          stdout(`harness.lock written to ${escapeControlCharsForDisplay(result.lockPath)}\n`);
 
           if (!options.quiet) {
             // `formatNextSteps` collapses to the single "wired into ..."

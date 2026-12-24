@@ -3,7 +3,9 @@
 // pasted bare would run against a different file than the one named.
 
 /** Characters a POSIX shell passes through unchanged inside a word. */
-const SAFE_WORD = /^[A-Za-z0-9_@+:,./-]+$/;
+export const SAFE_WORD_CHARS = "A-Za-z0-9_@+:,./-";
+
+const SAFE_WORD = new RegExp(`^[${SAFE_WORD_CHARS}]+$`);
 
 /**
  * `value` as one POSIX shell word. A plain path stays bare; anything else,

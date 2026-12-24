@@ -64,7 +64,10 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * argv value, the exit print, and the lines that wrap the exit print; the
  * exceptions that stay raw are listed after the callers):
  * `src/cli/register-setup-group.ts` (add, export, adopt, apply drift and
- * lock drift, restart hints, the adopt declined and success lines, and the
+ * lock drift, the prose result lines of `harness apply` (the target-exists
+ * refusal, the dry-run and applied file lists, the merge summary, wrote
+ * target, already in sync, backup and lock lines, and the Codex install
+ * lines), restart hints, the adopt declined and success lines, and the
  * `HarnessExitError` messages that repeat a rejected argv value: the unknown
  * `--template`, the invalid `--blocking`, integer-flag and `--enabled`
  * values), `src/cli/register-inspect-group.ts`
@@ -120,10 +123,13 @@ const CONTROL_CHARS_GLOBAL = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202
  * defence in depth and are not tested.
  *
  * Printed raw on purpose: the merge summary `apply` returns, which the
- * wizard relays as a multi-line block; fixed text and enum values such as
- * package names and probe kinds; and the plain result lines of
- * `harness add`, `export` and `apply` (written file, backup and lock paths,
- * diffs, the dry-run file list), whose warning lines are escaped above; the
+ * init wizard relays as a multi-line block (the prose `harness apply`
+ * itself escapes it at the print site, as it does its other result
+ * lines); the diff text of a drift refusal, which is file content with
+ * its own line breaks printed under the escaped `drift detected in ...`
+ * heading; fixed text and enum values such as package names and probe
+ * kinds; and the plain result lines of `harness add` and `export`
+ * (written file paths and diffs), whose warning lines are escaped above; the
  * `value` of each wizard checkbox choice (the runtime id the wizard reads
  * back, never displayed); and every `--json` payload and returned library
  * value (JSON escapes their C0 controls on its own), except the `error` of
