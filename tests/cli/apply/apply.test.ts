@@ -1107,6 +1107,10 @@ describe("apply: private file modes", () => {
     fs.symlinkSync(outside, path.join(generated, "linked"));
     for (const file of [...owned, nested, outside, target]) fs.chmodSync(file, 0o644);
 
+    // A dry run changes nothing, modes included.
+    await apply({ homeDir: tmpHome, target, merge: true, dryRun: true });
+    for (const file of [...owned, nested, target]) expect(modeOf(file), file).toBe(0o644);
+
     const r = await apply({ homeDir: tmpHome, target, merge: true });
     expect(r.outcome).toBe("no-changes");
     for (const file of [...owned, nested]) expect(modeOf(file), file).toBe(0o600);

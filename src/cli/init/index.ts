@@ -162,7 +162,7 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
       "\nSome declared binaries are not resolvable; install them or fix PATH, then re-run `harness doctor`.\n";
   }
   const stdout = [
-    `harness manifest written to ${target} (template: ${templateLabel})`,
+    `harness manifest written to ${escapeControlCharsForDisplay(target)} (template: ${templateLabel})`,
     ...(backupPath !== undefined
       ? [`previous manifest backed up to ${escapeControlCharsForDisplay(backupPath)}`]
       : []),

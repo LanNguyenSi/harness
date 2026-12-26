@@ -225,19 +225,46 @@ describe("init — --force overwrites", () => {
   const NOW = new Date("2026-11-13T08:00:00.000Z");
   const backupName = (): string => `${manifestPath}.bak.2026-11-13T08-00-00.000Z`;
 
-  it("overwrites, backs the old bytes up privately and prints the backup path", async () => {
-    fs.writeFileSync(manifestPath, "old: yes\n");
-    fs.chmodSync(manifestPath, 0o644);
-    const r = await callInit({ homeDir: tmpHome, force: true, now: NOW });
-    expect(r.overwrote).toBe(true);
-    expect(r.stderr).toContain(`overwriting existing manifest at ${manifestPath}`);
-    expect(fs.readFileSync(manifestPath, "utf8")).toContain("version: 1");
-    expect(r.backupPath).toBe(backupName());
-    expect(r.stdout).toContain(`previous manifest backed up to ${backupName()}\n`);
-    expect(fs.readFileSync(backupName(), "utf8")).toBe("old: yes\n");
-    for (const file of [manifestPath, backupName()]) {
-      expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
-    }
+  it.each([{ linked: false }, { linked: true }])(
+    "overwrites, backs the old bytes up privately and prints the backup path (symlinked manifest: $linked)",
+    async ({ linked }) => {
+      await callInit({ homeDir: tmpHome });
+      // As long as what init writes, other bytes: only a byte comparison tells them apart.
+      const written = fs.readFileSync(manifestPath, "utf8");
+      const old = written.replace("version: 1", "version: 9");
+      const held = linked ? path.join(tmpHome, "dotfiles.yaml") : manifestPath;
+      fs.writeFileSync(held, old);
+      if (linked) {
+        fs.rmSync(manifestPath);
+        fs.symlinkSync(held, manifestPath);
+      }
+      fs.chmodSync(held, 0o644);
+      const r = await callInit({ homeDir: tmpHome, force: true, now: NOW });
+      expect(r.overwrote).toBe(true);
+      expect(r.stderr).toContain(`overwriting existing manifest at ${manifestPath}`);
+      expect(fs.readFileSync(manifestPath, "utf8")).toBe(written);
+      expect(r.backupPath).toBe(backupName());
+      expect(r.stdout).toContain(`previous manifest backed up to ${backupName()}\n`);
+      expect(fs.readFileSync(backupName(), "utf8")).toBe(old);
+      for (const file of [manifestPath, backupName()]) {
+        expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
+      }
+      // The file a symlinked manifest led to is left as it was.
+      if (linked) expect(fs.readFileSync(held, "utf8")).toBe(old);
+    },
+  );
+
+  it("prints the written and backed up paths with control characters escaped", async () => {
+    const dir = path.join(tmpHome, "a\u001bb");
+    fs.mkdirSync(dir);
+    const configPath = path.join(dir, "harness.yaml");
+    fs.writeFileSync(configPath, "old: yes\n");
+    const r = await callInit({ configPath, force: true, now: NOW });
+    const shown = path.join(tmpHome, "a\\u001Bb", "harness.yaml");
+    expect(r.stdout.split("\n").slice(0, 2)).toEqual([
+      `harness manifest written to ${shown} (template: minimal)`,
+      `previous manifest backed up to ${shown}.bak.2026-11-13T08-00-00.000Z`,
+    ]);
   });
 
   it("writes no backup when the manifest already holds exactly the new content", async () => {
@@ -268,15 +295,31 @@ describe("init — --force overwrites", () => {
     expect(backups()).toHaveLength(6);
   });
 
-  it("fails and leaves the manifest unchanged when the backup cannot be written", async () => {
+  // Mode 000 does not stop root from reading, so the second row is skipped there.
+  it.each([
+    {
+      fault: "the backup cannot be written",
+      // Anything already at the backup name makes the exclusive create fail.
+      arrange: (): void => void fs.mkdirSync(backupName()),
+      error: (): string => `harness init: cannot write the manifest backup ${backupName()}`,
+      skip: false,
+    },
+    {
+      fault: "the manifest cannot be read",
+      arrange: (): void => fs.chmodSync(manifestPath, 0o000),
+      error: (): string => `harness init: cannot read ${manifestPath}`,
+      skip: process.getuid?.() === 0,
+    },
+  ])("fails and leaves the manifest unchanged when $fault", async ({ arrange, error, skip }) => {
+    if (skip) return;
     fs.writeFileSync(manifestPath, "old: yes\n");
-    // Anything already at the backup name makes the exclusive create fail.
-    fs.mkdirSync(backupName());
+    arrange();
     await expect(callInit({ homeDir: tmpHome, force: true, now: NOW })).rejects.toMatchObject({
       name: "HarnessExitError",
       exitCode: 1,
-      message: expect.stringContaining(`harness init: cannot write the manifest backup ${backupName()}`),
+      message: expect.stringContaining(error()),
     });
+    fs.chmodSync(manifestPath, 0o600);
     expect(fs.readFileSync(manifestPath, "utf8")).toBe("old: yes\n");
   });
 

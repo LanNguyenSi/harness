@@ -91,7 +91,22 @@ const HAND_EDITED = `${JSON.stringify(
   2,
 )}\n`;
 
-describe("apply without changes: a chmod that fails", () => {
+describe("apply without changes: tightening that fails", () => {
+  it.skipIf(process.getuid?.() === 0)("only warns about a subdirectory it cannot list", async () => {
+    writeManifest();
+    await apply({ homeDir: tmpHome });
+    const closed = path.join(tmpHome, "harness.generated", "closed");
+    fs.mkdirSync(closed);
+    fs.chmodSync(closed, 0o000);
+    try {
+      const r = await apply({ homeDir: tmpHome });
+      expect(r.outcome).toBe("no-changes");
+      expect(r.warnings).toEqual([expect.stringContaining(`cannot restrict ${closed} `)]);
+    } finally {
+      fs.chmodSync(closed, 0o700);
+    }
+  });
+
   it("only warns, once per file, and the apply still succeeds", async () => {
     writeManifest();
     await apply({ homeDir: tmpHome });

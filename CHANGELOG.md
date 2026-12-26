@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `harness init --force`, and `harness init --interactive` after its overwrite confirmation, now copy an existing manifest to `<manifest>.bak.<timestamp>` (mode `0600`, the newest five kept) before they overwrite it with different content, and print the path. When the copy cannot be written, init fails and the manifest is unchanged. An existing manifest path that is not a regular file is now refused instead of replaced.
+- `harness init --force`, and `harness init --interactive` after its overwrite confirmation, now copy an existing manifest to `<manifest>.bak.<timestamp>` (mode `0600`, the newest five kept) before they overwrite it with different content, and print the path. The lines naming the written manifest and the copy show control characters of a path as `\uXXXX` escapes. When the copy cannot be written, init fails and the manifest is unchanged. An existing manifest path that is not a regular file is now refused instead of replaced.
 
 ## [2.6.0] - 2026-12-24
 

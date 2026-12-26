@@ -2315,8 +2315,8 @@ export function latestCodexInstallBackup(filePath: string): { ms: number; path: 
  * Codex hook trust hashes); the install must never widen its permissions.
  * Preserves the existing file's own mode for both the rewritten config and
  * its backup, and falls back to `0o600` (owner read/write only) when
- * creating a config that did not exist before this install, rather than
- * `atomicWriteFile`'s own `0o644` default. */
+ * creating a config that did not exist before this install. The value is
+ * spelled out here, not left to the writer's default. */
 export function existingFileMode(filePath: string): number {
   try {
     return fs.statSync(filePath).mode & 0o777;

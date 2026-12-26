@@ -6,11 +6,11 @@
 //
 //   1. retired Claude gate snapshots   harness.gate-disable.<stamp>.(restored|superseded).json
 //   2. retired Codex gate snapshots    harness.gate-disable-codex.<stamp>.(restored|superseded).json
-//   3. dated settings backups          <file>.bak.<stamp>            (gate disable, harness apply)
+//   3. dated settings backups          <file>.bak.<stamp>            (gate disable, harness apply, harness init)
 //   4. Codex install backups           <file>.harness-backup-<stamp> (harness apply --install)
 //
-// (3) is one family per file whether the Claude gate, the Codex gate or
-// `harness apply --target` wrote it: the three share one naming. Snapshots
+// (3) is one family per file whether the Claude gate, the Codex gate,
+// `harness apply --target` or `harness init` wrote it: one naming. Snapshots
 // carry no file name in their own name, so (1) and (2) are counted per
 // directory.
 //
