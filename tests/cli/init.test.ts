@@ -8,6 +8,7 @@ import { HarnessExitError } from "../../src/cli/exit-codes.js";
 import { validateBeforeWrite } from "../../src/io/validate-before-write.js";
 import { validate } from "../../src/cli/validate/index.js";
 import { STUB_NPM_BIN_EXEC_UNKNOWN as STUB_NPM_BIN_EXEC } from "../_helpers/npm-bin-exec.js";
+import { distUrl, expectBounded, mkfifo, runChild } from "../_helpers/fifo-child.js";
 
 let tmpHome: string;
 let manifestPath: string;
@@ -20,6 +21,9 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
 });
+
+const backups = (): string[] =>
+  fs.readdirSync(tmpHome).filter((n) => n.startsWith("harness.yaml.bak.")).sort();
 
 // Stubbed npm-bin probe so the many plain `callInit()` call sites below
 // (template/validate/next-steps assertions, none of which check
@@ -213,16 +217,82 @@ describe("init — refuse on existing without --force", () => {
       if (!(e instanceof HarnessExitError)) throw e;
     }
     expect(fs.readFileSync(manifestPath, "utf8")).toBe("intact: true\n");
+    expect(backups()).toEqual([]);
   });
 });
 
 describe("init — --force overwrites", () => {
-  it("overwrites and emits an `(overwriting ...)` message on stderr", async () => {
+  const NOW = new Date("2026-11-13T08:00:00.000Z");
+  const backupName = (): string => `${manifestPath}.bak.2026-11-13T08-00-00.000Z`;
+
+  it("overwrites, backs the old bytes up privately and prints the backup path", async () => {
     fs.writeFileSync(manifestPath, "old: yes\n");
-    const r = await callInit({ homeDir: tmpHome, force: true });
+    fs.chmodSync(manifestPath, 0o644);
+    const r = await callInit({ homeDir: tmpHome, force: true, now: NOW });
     expect(r.overwrote).toBe(true);
     expect(r.stderr).toContain(`overwriting existing manifest at ${manifestPath}`);
     expect(fs.readFileSync(manifestPath, "utf8")).toContain("version: 1");
+    expect(r.backupPath).toBe(backupName());
+    expect(r.stdout).toContain(`previous manifest backed up to ${backupName()}\n`);
+    expect(fs.readFileSync(backupName(), "utf8")).toBe("old: yes\n");
+    for (const file of [manifestPath, backupName()]) {
+      expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
+    }
+  });
+
+  it("writes no backup when the manifest already holds exactly the new content", async () => {
+    await callInit({ homeDir: tmpHome });
+    const r = await callInit({ homeDir: tmpHome, force: true });
+    expect(r.overwrote).toBe(true);
+    expect(r.backupPath).toBeUndefined();
+    expect(r.stdout).not.toContain("backed up");
+    expect(backups()).toEqual([]);
+  });
+
+  it("keeps the five newest backups of the manifest", async () => {
+    const old = [1, 2, 3, 4, 5].map((d) => `harness.yaml.bak.2000-01-0${d}T00-00-00.000Z`);
+    for (const name of old) fs.writeFileSync(path.join(tmpHome, name), "x\n");
+    fs.writeFileSync(manifestPath, "old: yes\n");
+    await callInit({ homeDir: tmpHome, force: true, now: NOW });
+    expect(backups()).toEqual([...old.slice(1), path.basename(backupName())]);
+  });
+
+  it("reports a pruning problem as a warning on stderr", async () => {
+    for (let d = 1; d <= 5; d++) {
+      fs.writeFileSync(path.join(tmpHome, `harness.yaml.bak.2000-01-0${d}T00-00-00.000Z`), "x\n");
+    }
+    fs.writeFileSync(path.join(tmpHome, "harness.gate-disable.broken.json"), "not json");
+    fs.writeFileSync(manifestPath, "old: yes\n");
+    const r = await callInit({ homeDir: tmpHome, force: true, now: NOW });
+    expect(r.stderr).toMatch(/^warning: the live snapshot .* no backup was removed$/m);
+    expect(backups()).toHaveLength(6);
+  });
+
+  it("fails and leaves the manifest unchanged when the backup cannot be written", async () => {
+    fs.writeFileSync(manifestPath, "old: yes\n");
+    // Anything already at the backup name makes the exclusive create fail.
+    fs.mkdirSync(backupName());
+    await expect(callInit({ homeDir: tmpHome, force: true, now: NOW })).rejects.toMatchObject({
+      name: "HarnessExitError",
+      exitCode: 1,
+      message: expect.stringContaining(`harness init: cannot write the manifest backup ${backupName()}`),
+    });
+    expect(fs.readFileSync(manifestPath, "utf8")).toBe("old: yes\n");
+  });
+
+  // In a child under a kill timeout (needs `dist/`): reading a FIFO would
+  // block the whole test worker.
+  it("refuses a manifest path that is not a regular file without reading it", () => {
+    mkfifo(manifestPath);
+    const run = runChild(
+      `import(${JSON.stringify(distUrl("cli/init/index.js"))}).then((m) =>` +
+        `m.init({ configPath: process.argv[1], force: true })).then(` +
+        `() => console.log(JSON.stringify("wrote")), (e) => console.log(JSON.stringify(e.message)));`,
+      [manifestPath],
+    );
+    expectBounded(run);
+    expect(run.value).toContain(`${manifestPath} is not a regular file`);
+    expect(fs.lstatSync(manifestPath).isFIFO()).toBe(true);
   });
 });
 
