@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-26T06:50:32Z, Private file modes for files with MCP env values and a manifest backup of harness init, plus a reworded comment in install-codex-config.ts: both docs re-read, no claim changed. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
+
 - 2026-12-24T09:35:01Z, Name refusal of harness add and escaped result lines of harness apply checked against both docs: no claim changed. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
 
 ## 2026-12-23
