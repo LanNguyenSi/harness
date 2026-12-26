@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Files that can hold the env values of MCP servers are now written with mode `0600` instead of `0644`: the manifest, `harness.lock`, the files in `harness.generated/`, the `apply --target` settings file, the settings rewrites of `gate disable`, `gate enable` and `uninstall` with their snapshots and backups, and `export -o` (`0644` with `--sanitize`). The `apply --target` backup is `0600` whatever the mode of the target. A wider file is tightened at its next rewrite; an `apply` without changes also tightens `harness.generated/`, leaves an unchanged `--target` file alone, and only warns when a chmod fails. The Codex install and the Codex gate keep the mode of the config they edit. Upgrade note: another user or group that reads one of these files today loses access at the next write.
+
 ## [2.6.0] - 2026-12-24
 
 ### Security

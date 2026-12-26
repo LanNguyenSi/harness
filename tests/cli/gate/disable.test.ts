@@ -99,6 +99,7 @@ describe("gateDisable — removal", () => {
       },
       mcpServers: { foo: { command: "x" } },
     });
+    fs.chmodSync(settingsPath, 0o644);
     const r = gateDisable({
       settingsPath,
       matcher: "Edit|Write|Bash",
@@ -106,6 +107,9 @@ describe("gateDisable — removal", () => {
     });
     expect(r.mode).toBe("remove");
     if (r.mode !== "remove") return;
+    for (const file of [settingsPath, r.backupPath, r.snapshotPath]) {
+      expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
+    }
     expect(r.removed).toHaveLength(1);
     expect(r.removed[0]?.event).toBe("PreToolUse");
     expect(r.removed[0]?.index).toBe(1);

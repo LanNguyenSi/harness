@@ -246,6 +246,7 @@ describe("uninstall — --apply", () => {
       },
       theme: "dark",
     });
+    fs.chmodSync(settingsPath, 0o644);
 
     const r = await uninstall({
       homeDir,
@@ -259,6 +260,9 @@ describe("uninstall — --apply", () => {
 
     expect(r.backupPath).not.toBeNull();
     expect(r.snapshotPath).not.toBeNull();
+    for (const file of [settingsPath, r.backupPath!, r.snapshotPath!]) {
+      expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
+    }
     expect(r.removedFiles).toContain(path.join(homeDir, "harness.yaml"));
     expect(r.removedFiles).toContain(path.join(homeDir, "harness.lock"));
     expect(r.removedFiles).toContain(path.join(homeDir, "harness.generated"));
@@ -396,6 +400,7 @@ describe("uninstall — --restore-from", () => {
       mcpServers: { "grounding-mcp": { command: "g" }, foreign: { command: "f" } },
       theme: "dark",
     });
+    fs.chmodSync(settingsPath, 0o644);
 
     const r = await uninstall({
       homeDir,
@@ -405,6 +410,9 @@ describe("uninstall — --restore-from", () => {
       mcpExec: execThrowsIfCalled(),
     });
     if (r.mode !== "restore") throw new Error("expected restore");
+    for (const file of [settingsPath, r.backupPath, r.snapshotPath]) {
+      expect(fs.statSync(file).mode & 0o777, file).toBe(0o600);
+    }
 
     const after = readJson(settingsPath);
     expect(after).toEqual(pristine);

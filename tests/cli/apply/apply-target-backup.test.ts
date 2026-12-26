@@ -105,8 +105,8 @@ describe("apply --target pre-overwrite backup", () => {
     expect(r.targetWritten).toBe(true);
     expect(r.targetBackupPath).toBe(backupName(target));
     expect(fs.readFileSync(backupName(target), "utf8")).toBe(handBytes);
-    // The copy keeps the target's own mode, like the Codex install backup.
-    expect(fs.statSync(backupName(target)).mode & 0o777).toBe(0o640);
+    // The copy is private whatever the target's mode was.
+    expect(fs.statSync(backupName(target)).mode & 0o777).toBe(0o600);
     // The merge replaces `hooks` (the hand-added group is gone) and keeps
     // the generated hooks: the file is back to the manifest's projection.
     const written = fs.readFileSync(target, "utf8");

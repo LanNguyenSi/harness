@@ -37,8 +37,11 @@ export function randomTempSuffix(): string {
 
 /**
  * Write `content` to `filePath` through a temp file renamed into place.
- * Successful writes are byte-identical to a plain write and keep the
- * requested mode (default 0o644, subject to the umask, as before).
+ * Successful writes are byte-identical to a plain write and get the
+ * requested mode, subject to the umask. The default is 0o600: the manifest,
+ * the generated files and the settings files can hold the env values of MCP
+ * servers. The rename replaces the target, so a rewrite also tightens a file
+ * that was wider before.
  *
  * The temp file sits next to the target and is opened with
  * {@link ATOMIC_WRITE_TEMP_FLAGS} under a name carrying a random suffix. A
@@ -61,7 +64,7 @@ export function atomicWriteFile(
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(filePath);
   const tmpPath = path.join(dir, `.${base}.${process.pid}.${suffix()}.tmp`);
-  const fd = fs.openSync(tmpPath, ATOMIC_WRITE_TEMP_FLAGS, options.mode ?? 0o644);
+  const fd = fs.openSync(tmpPath, ATOMIC_WRITE_TEMP_FLAGS, options.mode ?? 0o600);
   try {
     try {
       fs.writeSync(fd, content);

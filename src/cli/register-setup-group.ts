@@ -331,7 +331,7 @@ export function registerSetupGroup(
     .option("--project <name>", "apply per-project overrides for this project name")
     .option("--sanitize", "redact /home/<user>/ paths and credential-shaped env values")
     .option("--json", "emit JSON instead of YAML")
-    .option("-o, --output <file>", "write to <file> atomically instead of stdout")
+    .option("-o, --output <file>", "write to <file> atomically instead of stdout (mode 0600; 0644 with --sanitize)")
     .action(
       (options: {
         config?: string;

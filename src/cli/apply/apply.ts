@@ -769,6 +769,30 @@ function recoverMissingLastApplyContent(
   return onDisk.startsWith(CODEX_GENERATED_HEADER) ? onDisk : null;
 }
 
+/**
+ * `harness.generated/` (with `.last-apply` in it) can hold the env values of
+ * MCP servers, and a file that is not rewritten keeps the mode an earlier
+ * write gave it. Restrict every regular file under `dir` to its owner.
+ * Symlinks are neither followed nor changed. Best effort: a failure is
+ * reported through `warn`.
+ */
+function restrictToOwner(dir: string, warn: (message: string) => void): void {
+  const attempt = (target: string, step: () => void): void => {
+    try {
+      step();
+    } catch (err) {
+      warn(`cannot restrict ${target} to its owner (${(err as Error).message})`);
+    }
+  };
+  attempt(dir, () => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const target = path.join(dir, entry.name);
+      if (entry.isDirectory()) restrictToOwner(target, warn);
+      else if (entry.isFile()) attempt(target, () => fs.chmodSync(target, 0o600));
+    }
+  });
+}
+
 function buildMergedLastApplyRecord(
   expected: ExpectedFile[],
   previous: LastApplyRecord | null,
@@ -1232,6 +1256,9 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       // apply reuses it.
       writeLastApply(generatedDir, { ...lastApply, runtime });
     }
+    // Nothing is rewritten on this path, so tighten what harness owns. The
+    // --target file is the operator's and stays as it is.
+    restrictToOwner(generatedDir, (m) => warnings.push(m));
     const result: ApplyResult = {
       manifestPath,
       generatedDir,

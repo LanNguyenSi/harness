@@ -1086,6 +1086,36 @@ describe("apply: --strict-lock", () => {
   });
 });
 
+describe("apply: private file modes", () => {
+  const modeOf = (file: string): number => fs.statSync(file).mode & 0o777;
+
+  it("writes owner-only files, and an apply without changes tightens harness.generated but not the target", async () => {
+    writeManifest();
+    const target = path.join(tmpHome, "settings.local.json");
+    await apply({ homeDir: tmpHome, target });
+    const generated = path.join(tmpHome, GENERATED_DIRNAME);
+    const owned = [settingsPath(), memoryPath(), path.join(generated, LAST_APPLY_BASENAME)];
+    for (const file of [...owned, target]) expect(modeOf(file), file).toBe(0o600);
+
+    // A file in a subdirectory that this runtime does not render (another
+    // runtime's config), and a symlink leading out of the directory.
+    const nested = path.join(generated, "codex", "config.toml");
+    fs.mkdirSync(path.dirname(nested));
+    fs.writeFileSync(nested, "x\n");
+    const outside = path.join(tmpHome, "outside");
+    fs.writeFileSync(outside, "x\n");
+    fs.symlinkSync(outside, path.join(generated, "linked"));
+    for (const file of [...owned, nested, outside, target]) fs.chmodSync(file, 0o644);
+
+    const r = await apply({ homeDir: tmpHome, target, merge: true });
+    expect(r.outcome).toBe("no-changes");
+    for (const file of [...owned, nested]) expect(modeOf(file), file).toBe(0o600);
+    expect(modeOf(target)).toBe(0o644);
+    expect(modeOf(outside)).toBe(0o644);
+    expect(r.warnings).toEqual([]);
+  });
+});
+
 describe("apply --target / --merge", () => {
   function basicHook(): unknown {
     return {

@@ -158,7 +158,10 @@ overwrites with the generated content as-is (no merge). Before
 overwriting an existing target that this apply is about to change, apply
 first copies the current file to `<target>.bak.<timestamp>` beside it,
 before anything else is written. A target that already holds exactly the
-bytes apply would write is not rewritten and gets no backup.
+bytes apply would write is not rewritten and gets no backup. The target
+apply writes and the backup have mode `0600`, because a settings file can
+hold the env values of MCP servers (see the file modes note in
+[`CLI.md`](CLI.md#notes)).
 
 `harness.lock` records the target path plus a sha256 of the merged
 output, so `harness validate --check-lock` flags out-of-band edits.

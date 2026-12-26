@@ -3,7 +3,8 @@
 `harness uninstall` is the single-command teardown. Dry-run by default,
 `--apply` to mutate. `--apply` backs up `settings.json` (to
 `settings.json.bak.uninstall.<TS>`) before editing it, and records what
-it removed in `harness.uninstall.<TS>.json`. It deletes `harness.yaml`,
+it removed in `harness.uninstall.<TS>.json`. The rewritten `settings.json`,
+that backup and that record have mode `0600`. It deletes `harness.yaml`,
 `harness.lock` and `harness.generated/` without a backup; copy them
 first if you may want them back.
 

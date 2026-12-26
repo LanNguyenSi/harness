@@ -21,6 +21,9 @@
 // protect, no backup is written; a target that already holds exactly the
 // bytes apply would write is not rewritten at all and needs no backup.
 //
+// The copy is mode 0600 whatever the target's mode is: a settings file or a
+// manifest can hold the env values of MCP servers.
+//
 // The copy is byte-for-byte and never follows a symlink into the backup
 // name: the destination is opened `O_WRONLY | O_CREAT | O_EXCL` (plus
 // `O_NOFOLLOW` where the platform has it, the one flag set
@@ -53,7 +56,6 @@ import { backupPath } from "../gate/snapshot.js";
 import { pruneDatedBackups } from "../retention.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
-import { existingFileMode } from "./install-codex-config.js";
 
 /**
  * Copy the current target file aside before the apply overwrites it, and
@@ -82,8 +84,7 @@ export function backupTargetBeforeOverwrite(
   const dest = backupPath(targetPath, now);
   let created = false;
   try {
-    const mode = existingFileMode(targetPath);
-    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, mode);
+    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, 0o600);
     // O_EXCL means openSync just created `dest`; anything written into it
     // from here on is ours to remove if the copy fails.
     created = true;
