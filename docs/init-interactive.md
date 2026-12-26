@@ -14,7 +14,7 @@ The wizard is one of three ways to bootstrap a manifest:
 
 1. **Environment probe.** The wizard runs the same detection as `--probe` and prints a summary to stderr (existing Claude Code / Codex config homes, existing manifest, MCP servers already registered in Claude Code's user-scope registry `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), harness binary version). The probe never blocks the flow, it just reports.
 
-2. **Overwrite guard.** If the resolved manifest (`~/.harness/harness.yaml` by default, legacy `~/.claude/harness.yaml` on a pre-`v0.24.0` install) already exists, the wizard asks before overwriting. Default is `false`, so a stray return key never blows away a hand-edited manifest. Decline and the wizard exits with no write.
+2. **Overwrite guard.** If the resolved manifest (`~/.harness/harness.yaml` by default, legacy `~/.claude/harness.yaml` on a pre-`v0.24.0` install) already exists, the wizard asks before overwriting. Default is `false`, so a stray return key never blows away a hand-edited manifest. Decline and the wizard exits with no write. Before an existing manifest is overwritten (after that confirmation, or with `--force`) and the new content differs, the old file is copied to `<manifest>.bak.<timestamp>` beside it and the path is printed; if the copy cannot be written, the wizard ends with an error and the manifest is unchanged.
 
 3. **Profile selection.** Four choices, with different external-account assumptions:
 

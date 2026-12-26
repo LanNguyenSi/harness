@@ -47,6 +47,7 @@ describe("gateEnable — happy path", () => {
     gateDisable({ settingsPath, matcher: "Edit|Write|Bash" });
     // Sanity: the blocker is gone.
     expect(fs.readFileSync(settingsPath, "utf8")).not.toContain("Edit|Write|Bash");
+    fs.chmodSync(settingsPath, 0o644);
 
     const result = gateEnable({ settingsPath });
     expect(result.mode).toBe("restored");
@@ -54,6 +55,7 @@ describe("gateEnable — happy path", () => {
     expect(result.restoredCount).toBe(1);
     // After restore the file should match the original byte-for-byte.
     expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+    expect(fs.statSync(settingsPath).mode & 0o777).toBe(0o600);
   });
 
   it("re-inserts at the original index even when other groups have already shifted", () => {

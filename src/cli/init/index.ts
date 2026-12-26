@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { backupTargetBeforeOverwrite } from "../apply/target-backup.js";
 import { resolveHomeDir } from "../../runtime/home-dir.js";
 import { withFileLock } from "../../io/lock.js";
 import {
@@ -40,6 +41,8 @@ export interface InitOptions {
    */
   pathEnv?: string;
   npmBinExec?: NpmExec;
+  /** Clock for the backup name of an overwritten manifest. */
+  now?: Date;
 }
 
 export interface InitResult {
@@ -50,6 +53,8 @@ export interface InitResult {
    */
   template: TemplateName | string;
   overwrote: boolean;
+  /** The copy of the overwritten manifest, when one was taken. */
+  backupPath?: string;
   stdout: string;
   stderr: string;
   /**
@@ -105,12 +110,30 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
   // Existence check + write inside the lock so two concurrent `init` calls
   // can't both pass the !force guard and clobber each other.
   let exists = false;
+  let backupPath: string | undefined;
+  const backupWarnings: string[] = [];
   await withFileLock(lockPath, () => {
     exists = fs.existsSync(target);
     if (exists && !opts.force) {
       throw new HarnessExitError(
         `harness manifest already exists at ${escapeControlCharsForDisplay(target)}; pass --force to overwrite`,
         EX_FAIL,
+      );
+    }
+    if (exists) {
+      // Reading a FIFO would block, and only a regular file can be copied.
+      if (!fs.statSync(target).isFile()) {
+        throw new HarnessExitError(
+          `harness init: ${escapeControlCharsForDisplay(target)} is not a regular file, so it cannot be backed up; the manifest was not written`,
+          EX_FAIL,
+        );
+      }
+      // Before the write: a copy that fails leaves the manifest as it is.
+      backupPath = backupTargetBeforeOverwrite(
+        target,
+        opts.now ?? new Date(),
+        (m) => backupWarnings.push(m),
+        { command: "harness init", subject: "manifest", nextContent: content },
       );
     }
     atomicWriteFile(target, content);
@@ -130,13 +153,19 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
   });
 
   let stderr = exists ? `(overwriting existing manifest at ${target})\n` : "";
+  for (const w of backupWarnings) {
+    stderr += `warning: ${escapeControlCharsForDisplay(w)}\n`;
+  }
   if (binReport.errorCount > 0) {
     stderr += `${formatBinResolutionIssues(binReport).join("\n")}\n`;
     stderr +=
       "\nSome declared binaries are not resolvable; install them or fix PATH, then re-run `harness doctor`.\n";
   }
   const stdout = [
-    `harness manifest written to ${target} (template: ${templateLabel})`,
+    `harness manifest written to ${escapeControlCharsForDisplay(target)} (template: ${templateLabel})`,
+    ...(backupPath !== undefined
+      ? [`previous manifest backed up to ${escapeControlCharsForDisplay(backupPath)}`]
+      : []),
     "",
     "Next steps:",
     `  harness validate --config ${target}`,
@@ -149,6 +178,7 @@ export async function init(opts: InitOptions = {}): Promise<InitResult> {
     path: target,
     template: templateLabel,
     overwrote: exists,
+    ...(backupPath !== undefined ? { backupPath } : {}),
     stdout,
     stderr,
     binResolutionErrorCount: binReport.errorCount,

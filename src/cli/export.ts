@@ -51,7 +51,8 @@ export function exportManifest(opts: ExportOptions = {}): ExportResult {
   let wroteTo: string | null = null;
   if (opts.outputPath) {
     const target = path.resolve(opts.outputPath);
-    atomicWriteFile(target, output);
+    // Unsanitised output carries the env values as the manifest spells them.
+    atomicWriteFile(target, output, { mode: opts.sanitize ? 0o644 : 0o600 });
     wroteTo = target;
   }
 

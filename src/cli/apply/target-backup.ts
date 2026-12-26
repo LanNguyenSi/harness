@@ -1,4 +1,5 @@
-// Pre-overwrite backup of the `harness apply --target` settings file.
+// Pre-overwrite backup of the `harness apply --target` settings file, also
+// used by `harness init` for the manifest it is about to overwrite.
 //
 // `apply --target` writes an operator-owned file (today `settings.json`).
 // With `--merge` only the keys harness owns are replaced, but a
@@ -9,7 +10,9 @@
 // copy the same way `harness gate disable` names its settings backup
 // (`backupPath`, `src/cli/gate/snapshot.ts`).
 //
-// There is no content-based skip. The `target` sha in `harness.lock` is a
+// `apply` has no content-based skip (`init`, which has no drift baseline to
+// lean on, passes the content it is about to write and gets no copy when the
+// file already holds exactly those bytes). The `target` sha in `harness.lock` is a
 // drift baseline, not a record of what apply wrote: a plain `harness
 // apply` without `--target` re-hashes the on-disk target into the lock
 // (the carry path in `appendTargetEntry`, `apply.ts`, and the no-changes
@@ -20,6 +23,9 @@
 // lock says. A target that does not exist is created, and with nothing to
 // protect, no backup is written; a target that already holds exactly the
 // bytes apply would write is not rewritten at all and needs no backup.
+//
+// The copy is mode 0600 whatever the target's mode is: a settings file or a
+// manifest can hold the env values of MCP servers.
 //
 // The copy is byte-for-byte and never follows a symlink into the backup
 // name: the destination is opened `O_WRONLY | O_CREAT | O_EXCL` (plus
@@ -53,14 +59,23 @@ import { backupPath } from "../gate/snapshot.js";
 import { pruneDatedBackups } from "../retention.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
-import { existingFileMode } from "./install-codex-config.js";
+
+export interface OverwriteBackupOptions {
+  /** The command the errors name. Default `harness apply`. */
+  command?: string;
+  /** What the errors call the file. Default `target`. */
+  subject?: string;
+  /** The content about to be written: a file that already holds exactly it gets no copy. */
+  nextContent?: string;
+}
 
 /**
  * Copy the current target file aside before the apply overwrites it, and
  * return the backup path (`<target>.bak.<ISO>` beside `targetPath`, the
  * gate's `backupPath` format, stamped with the apply's injectable clock).
- * Returns `undefined` only when nothing is on disk to protect (absent
- * path or dangling link: the write creates the file). A backup write
+ * Returns `undefined` when nothing is on disk to protect (absent path or
+ * dangling link: the write creates the file) or the file already holds
+ * `nextContent`. A backup write
  * that fails throws naming the backup path - the caller must run this
  * before touching anything, so a throw leaves the apply unwritten.
  * `warn` is the caller's sink for the retention problems the prune reports
@@ -70,20 +85,22 @@ export function backupTargetBeforeOverwrite(
   targetPath: string,
   now: Date,
   warn: (message: string) => void,
+  opts: OverwriteBackupOptions = {},
 ): string | undefined {
+  const { command = "harness apply", subject = "target", nextContent } = opts;
   let current: Buffer;
   try {
     current = fs.readFileSync(targetPath);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw new HarnessExitError(`harness apply: cannot read ${escapeControlCharsForDisplay(targetPath)} to back it up before overwriting it (${escapeControlCharsForDisplay((err as Error).message)}); the target was not written`, EX_FAIL);
+    throw new HarnessExitError(`${command}: cannot read ${escapeControlCharsForDisplay(targetPath)} to back it up before overwriting it (${escapeControlCharsForDisplay((err as Error).message)}); the ${subject} was not written`, EX_FAIL);
   }
+  if (nextContent !== undefined && current.equals(Buffer.from(nextContent, "utf8"))) return undefined;
   const dest = backupPath(targetPath, now);
   let created = false;
   try {
-    const mode = existingFileMode(targetPath);
-    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, mode);
+    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, 0o600);
     // O_EXCL means openSync just created `dest`; anything written into it
     // from here on is ours to remove if the copy fails.
     created = true;
@@ -101,7 +118,7 @@ export function backupTargetBeforeOverwrite(
         // Best effort: the abort error below is what the operator sees.
       }
     }
-    throw new HarnessExitError(`harness apply: cannot write the target backup ${escapeControlCharsForDisplay(dest)} (${escapeControlCharsForDisplay((err as Error).message)}); ${escapeControlCharsForDisplay(targetPath)} was not written`, EX_FAIL);
+    throw new HarnessExitError(`${command}: cannot write the ${subject} backup ${escapeControlCharsForDisplay(dest)} (${escapeControlCharsForDisplay((err as Error).message)}); ${escapeControlCharsForDisplay(targetPath)} was not written`, EX_FAIL);
   }
   // The copy is on disk: keep the newest few backups of this target and
   // remove the older ones (`../retention.ts`). Best effort, never throws;

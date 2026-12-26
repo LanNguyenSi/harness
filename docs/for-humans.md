@@ -158,7 +158,10 @@ overwrites with the generated content as-is (no merge). Before
 overwriting an existing target that this apply is about to change, apply
 first copies the current file to `<target>.bak.<timestamp>` beside it,
 before anything else is written. A target that already holds exactly the
-bytes apply would write is not rewritten and gets no backup.
+bytes apply would write is not rewritten and gets no backup. The target
+apply writes and the backup have mode `0600`, because a settings file can
+hold the env values of MCP servers (see the file modes note in
+[`CLI.md`](CLI.md#notes)).
 
 `harness.lock` records the target path plus a sha256 of the merged
 output, so `harness validate --check-lock` flags out-of-band edits.
@@ -314,13 +317,14 @@ non-zero and is named with the `--config` that restores it.
 Retired snapshots and dated backups do not pile up: harness keeps the
 newest 5 of each family and removes the older ones, right after it
 retires a snapshot (`gate enable`, or a `gate disable` or install that
-retires a spent one) and after `harness apply` writes a backup. The
+retires a spent one) and after `harness apply` or `harness init` writes a backup. The
 families are the retired Claude snapshots
 (`harness.gate-disable.<stamp>.restored.json` or `.superseded.json`, counted per
 directory), the retired Codex snapshots
 (`harness.gate-disable-codex.<stamp>.restored.json` or `.superseded.json`, per directory), the
-`<file>.bak.<stamp>` backups of each settings or config file (from
-`gate disable`, `gate enable --runtime codex` and `harness apply --target`),
+`<file>.bak.<stamp>` backups of each settings, config or manifest file (from
+`gate disable`, `gate enable --runtime codex`, `harness apply --target` and
+`harness init` over an existing manifest),
 and the `<config>.harness-backup-<stamp>` copies of the Codex install,
 each counted per file. The order is the timestamp in the file name,
 not the file's mtime. A live (unretired) snapshot is never removed, and

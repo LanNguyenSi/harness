@@ -1161,7 +1161,7 @@ describe("apply --runtime codex --install: preserves the config's own file mode 
     expect(fs.statSync(backupPath).mode & 0o777).toBe(0o600);
   });
 
-  it("creates a fresh config at 0600 (not atomicWriteFile's 0644 default) when no config existed before, and makes no backup", async () => {
+  it("creates a fresh config at 0600 when no config existed before, and makes no backup", async () => {
     writeManifestWithPack();
     const codexConfig = path.join(tmpHome, ".codex", "config.toml");
 

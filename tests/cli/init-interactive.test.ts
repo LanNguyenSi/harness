@@ -89,6 +89,14 @@ function captureStreams(): { stdout: () => string; stderr: () => string; out: (s
   };
 }
 
+// The wizard prints the path of the copy it took before overwriting a
+// manifest; the copy at that path holds the old bytes.
+function expectPrintedBackup(stdout: string, oldBytes: string): void {
+  const printed = /^previous manifest backed up to (.+)$/m.exec(stdout)?.[1];
+  expect(printed, stdout).toBeDefined();
+  expect(fs.readFileSync(printed as string, "utf8")).toBe(oldBytes);
+}
+
 // Stateful fake `claude` CLI: `add-json`/`remove` mutate a JSON file at
 // `registryPath`, mirroring the real CLI's effect on
 // `$CLAUDE_CONFIG_DIR/.claude.json` (here: `<tmpHome>/.claude.json`, per
@@ -1889,6 +1897,27 @@ describe("interactive wizard — overwrite guard", () => {
     const content = fs.readFileSync(path.join(tmpHome, ".claude", "harness.yaml"), "utf8");
     expect(content).not.toContain("# old");
     expect(content).toContain("branch-protection");
+    expectPrintedBackup(cap.stdout(), "version: 1\n# old\n");
+  });
+
+  it("backs the old manifest up when the Custom path overwrites it after the confirmation", async () => {
+    fs.mkdirSync(path.join(tmpHome, ".claude"));
+    fs.writeFileSync(path.join(tmpHome, ".claude", "harness.yaml"), "version: 1\n# old\n");
+    const cap = captureStreams();
+    const result = await runInteractive({
+      homeDir: tmpHome,
+      dependencyPathEnv: fakeDepsPath,
+      prompts: mockPrompts({
+        select: ["custom"],
+        checkbox: [["branch-protection"], [], []],
+        input: ["~/.claude/projects/{project}/memory"],
+        confirm: [true, true], // overwrite, write
+      }),
+      stdout: cap.out,
+      stderr: cap.err,
+    });
+    expect(result.aborted).toBe(false);
+    expectPrintedBackup(cap.stdout(), "version: 1\n# old\n");
   });
 });
 

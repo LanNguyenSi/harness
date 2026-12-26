@@ -177,6 +177,14 @@ describe("atomicWriteFile: the temp file is created by this call or the write fa
     expect(fs.readdirSync(tmpDir)).toEqual(["a-directory"]);
   });
 
+  it("writes mode 0600 by default, also over an existing 0644 file", () => {
+    const target = path.join(tmpDir, "harness.yaml");
+    fs.writeFileSync(target, "old\n");
+    fs.chmodSync(target, 0o644);
+    atomicWriteFile(target, "new\n");
+    expect(fs.statSync(target).mode & 0o777).toBe(0o600);
+  });
+
   it("keeps the requested mode on a successful write", () => {
     const target = path.join(tmpDir, "secret.json");
     atomicWriteFile(target, "{}\n", { mode: 0o600 });

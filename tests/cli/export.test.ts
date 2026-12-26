@@ -144,6 +144,15 @@ describe("exportManifest — -o <file>", () => {
     expect(parsed.version).toBe(1);
   });
 
+  it.each([
+    { sanitize: false, mode: 0o600 },
+    { sanitize: true, mode: 0o644 },
+  ])("writes mode $mode with sanitize=$sanitize", ({ sanitize, mode }) => {
+    const target = path.join(tmpDir, "exported.yaml");
+    exportManifest({ configPath: FULL_MANIFEST, outputPath: target, sanitize });
+    expect(fs.statSync(target).mode & 0o777).toBe(mode);
+  });
+
   it("creates the parent directory if missing (atomicWriteFile contract)", () => {
     const target = path.join(tmpDir, "nested/sub/exported.yaml");
     exportManifest({ configPath: FULL_MANIFEST, outputPath: target });

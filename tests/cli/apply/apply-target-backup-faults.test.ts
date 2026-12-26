@@ -7,14 +7,16 @@
 // `tests/io/read-regular-file.test.ts`): with the matching flag set, a
 // `writeSync`/`writeFileSync` (or `fsyncSync`) call on a numeric fd (the
 // only such writers in src are in the backup copy in `target-backup.ts`)
-// throws EIO.
+// throws EIO. The same wrapper also fails `chmodSync` (EPERM) for the
+// apply that changes nothing: there is no unprivileged, portable way to make
+// a chmod of one's own file fail.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 
-const fault = vi.hoisted(() => ({ failWrite: false, failFsync: false }));
+const fault = vi.hoisted(() => ({ failWrite: false, failFsync: false, failChmod: false }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -32,6 +34,12 @@ vi.mock("node:fs", async (importOriginal) => {
       }
       return actual.writeFileSync(...args);
     }) as typeof actual.writeFileSync,
+    chmodSync: ((...args: Parameters<typeof actual.chmodSync>) => {
+      if (fault.failChmod) {
+        throw Object.assign(new Error("EPERM: operation not permitted, chmod"), { code: "EPERM" });
+      }
+      return actual.chmodSync(...args);
+    }) as typeof actual.chmodSync,
     fsyncSync: ((...args: Parameters<typeof actual.fsyncSync>) => {
       if (fault.failFsync && typeof args[0] === "number") {
         throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
@@ -49,6 +57,7 @@ let tmpHome: string;
 beforeEach(() => {
   fault.failWrite = false;
   fault.failFsync = false;
+  fault.failChmod = false;
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "harness-target-backup-faults-"));
 });
 
@@ -81,6 +90,35 @@ const HAND_EDITED = `${JSON.stringify(
   null,
   2,
 )}\n`;
+
+describe("apply without changes: tightening that fails", () => {
+  it.skipIf(process.getuid?.() === 0)("only warns about a subdirectory it cannot list", async () => {
+    writeManifest();
+    await apply({ homeDir: tmpHome });
+    const closed = path.join(tmpHome, "harness.generated", "closed");
+    fs.mkdirSync(closed);
+    fs.chmodSync(closed, 0o000);
+    try {
+      const r = await apply({ homeDir: tmpHome });
+      expect(r.outcome).toBe("no-changes");
+      expect(r.warnings).toEqual([expect.stringContaining(`cannot restrict ${closed} `)]);
+    } finally {
+      fs.chmodSync(closed, 0o700);
+    }
+  });
+
+  it("only warns, once per file, and the apply still succeeds", async () => {
+    writeManifest();
+    await apply({ homeDir: tmpHome });
+    fault.failChmod = true;
+    const r = await apply({ homeDir: tmpHome });
+    expect(r.outcome).toBe("no-changes");
+    for (const name of ["settings.json", ".last-apply"]) {
+      const file = path.join(tmpHome, "harness.generated", name);
+      expect(r.warnings.filter((w) => w.includes(`cannot restrict ${file} `))).toHaveLength(1);
+    }
+  });
+});
 
 describe("apply --target backup: copy failure after the destination is opened", () => {
   it("the write fails: the partial backup is removed, the apply aborts with the target untouched", async () => {
