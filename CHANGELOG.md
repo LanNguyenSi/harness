@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-27
+
 ### Security
 
 - `harness doctor` now starts its MCP health probes and version commands with a reduced environment instead of its own: each child sees the names on a fixed list that the parent sets (`PROBE_ENV_ALLOWLIST` in `src/probes/probe-env.ts`), plus an MCP server's declared `env:` (which wins), and no other name. If a server needs a variable that is no longer passed, declare it under that server's `env:` in the manifest; a failed probe whose stderr or error answer names withheld variables says so (names only). The list goes by name: a proxy URL or `npm_config_registry` still reaches the child, with a user and password in it if it holds one; `UV_INDEX_URL` and `NODE_TLS_REJECT_UNAUTHORIZED` are not on the list. `claude mcp list`, which reports a connection state for each registered server, and `npm prefix -g` still run with the full environment, so those servers are outside the reduced environment; `--shallow` leaves both out. The probes also end what they start (on POSIX the child's process group, not a grandchild in a session of its own; on `win32` only the child), also when doctor gets `SIGINT`, `SIGQUIT`, `SIGTERM` or `SIGHUP`, and cap the output they accept: 64 KiB for a version command, 8 MiB for a server's line. For users of the package: `DoctorOptions.versionProbe` may now return a promise as well, so code that calls the option itself has to await the result (#840).
