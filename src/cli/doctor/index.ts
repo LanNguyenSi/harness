@@ -19,6 +19,7 @@ import {
 import {
   EVIDENCE_LEDGER_DB_ENV,
   GROUNDING_MCP_SERVER_NAME,
+  groundingLedgerEnvValue,
 } from "../apply/generate-settings.js";
 import { parsePackSource } from "../../policy-packs/source.js";
 import { expandPolicyPacks } from "../../policy-packs/expand.js";
@@ -120,11 +121,51 @@ export interface DoctorOptions extends LoaderOptions {
    * report for. Defaults to `process.platform`.
    */
   platform?: NodeJS.Platform;
+  /**
+   * Test-injection knob for the MCP health probes' parent environment: the
+   * environment the probe child's environment is PROJECTED from (see
+   * `src/probes/probe-env.ts`). Defaults to `process.env`; tests inject a
+   * small fake parent to pin which names reach the child. No production
+   * caller sets it.
+   */
+  probeEnv?: NodeJS.ProcessEnv;
 }
 
 export { isDoctorTarget, KNOWN_DOCTOR_TARGETS };
 
 const HOME_PLACEHOLDER = "~";
+
+/**
+ * The sentence a failed version-probe line says about the environment its
+ * child ran with (see `src/probes/probe-env.ts` for the projection and
+ * `defaultVersionProbe` for the version probe itself). A version command
+ * has no declared `env:` behind it, so its child sees the allowlist
+ * projection only.
+ */
+const VERSION_PROBE_REDUCED_ENV =
+  "the version probe runs with a reduced environment (a fixed allowlist of variable names)";
+
+/**
+ * Hand the MCP health probes the same `EVIDENCE_LEDGER_DB` projection
+ * `harness apply` writes for the grounding-mcp entry
+ * (`projectGroundingEnv` in `src/cli/apply/generate-settings.ts`), so the
+ * probed child gets the environment the registered server gets at runtime
+ * instead of failing on a variable the manifest itself supplies. Same
+ * precedence: an operator-declared `env.EVIDENCE_LEDGER_DB` (truthy,
+ * matching apply's guard) wins and is left untouched. Returns copies; the
+ * manifest objects are never mutated.
+ */
+function serversWithProjectedProbeEnv(manifest: Manifest, servers: McpServer[], home: string): McpServer[] {
+  return servers.map((s) => {
+    if (s.name !== GROUNDING_MCP_SERVER_NAME) return s;
+    const declared = s.env ?? {};
+    if (declared[EVIDENCE_LEDGER_DB_ENV]) return s;
+    return {
+      ...s,
+      env: { ...declared, [EVIDENCE_LEDGER_DB_ENV]: groundingLedgerEnvValue(manifest, home) },
+    };
+  });
+}
 
 function expandHome(p: string, home: string): string {
   if (p === HOME_PLACEHOLDER) return home;
@@ -191,7 +232,7 @@ function checkCli(manifest: Manifest, opts: DoctorOptions, npmBinDir: string | u
       out.push({
         name: cli.name,
         status: "warn",
-        message: `version probe failed for ${versionCmd.join(" ")}`,
+        message: `version probe failed for ${versionCmd.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
       });
       continue;
     }
@@ -266,7 +307,7 @@ function checkMcpVersions(manifest: Manifest, opts: DoctorOptions): McpVersionRe
       out.push({
         name: mcp.name,
         status: "warn",
-        message: `version probe failed for ${versionCmd.join(" ")}`,
+        message: `version probe failed for ${versionCmd.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
       });
       continue;
     }
@@ -753,7 +794,9 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // machine-level install it describes.
   const { manifest, resolved, warnings: postureWarnings } = loadManifest(opts);
   const home = opts.homeOverride ?? opts.homeDir ?? os.homedir();
-  const probe = opts.mcpProbe ?? new RealMcpProbe();
+  const probe =
+    opts.mcpProbe ??
+    new RealMcpProbe({ ...(opts.probeEnv !== undefined ? { env: opts.probeEnv } : {}) });
 
   // Resolved ahead of the MCP / CLI checks (moved up from its previous
   // spot near the end of this function) so both can use it for the
@@ -778,7 +821,11 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
               : { kind: "missing-verb" },
       }))
     : await probeAll(
-        manifest.tools.mcp.filter((s) => s.enabled !== false),
+        serversWithProjectedProbeEnv(
+          manifest,
+          manifest.tools.mcp.filter((s) => s.enabled !== false),
+          home,
+        ),
         probe,
       ).then((live) => {
         const map = new Map(live.map((r) => [r.name, r]));

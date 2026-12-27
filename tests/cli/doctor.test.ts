@@ -6,6 +6,7 @@ import {
   doctor,
   memoizeVersionProbe,
 } from "../../src/cli/doctor/index.js";
+import { defaultVersionProbe } from "../../src/cli/index.js";
 import { format } from "../../src/cli/doctor/format.js";
 import { VERSION } from "../../src/version.js";
 import type { McpProbe, McpProbeResult } from "../../src/probes/mcp.js";
@@ -1650,6 +1651,9 @@ ${mcpBlock}
     const byName = Object.fromEntries(report.tools.mcpVersions.map((v) => [v.name, v]));
     expect(byName["probe-fail"]?.status).toBe("warn");
     expect(byName["probe-fail"]?.message).toMatch(/version probe failed/);
+    // The failed line also says what environment the child ran with:
+    // a version probe passes a reduced environment.
+    expect(byName["probe-fail"]?.message).toMatch(/reduced environment/);
     expect(byName.garbled?.status).toBe("warn");
     expect(byName.garbled?.message).toMatch(/could not parse a version/);
   });
@@ -2698,5 +2702,179 @@ policy_packs:
     ]) {
       expect(text).not.toContain(removed);
     }
+  });
+});
+
+// Probe environment: doctor starts the enabled MCP servers
+// and the declared version commands with a projected environment, and the
+// grounding-mcp projection apply writes is part of what the MCP probe
+// child gets.
+describe("doctor probe environment", () => {
+  function makeProbeScript(contents: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-doctor-probe-env-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "server.sh");
+    fs.writeFileSync(file, contents, "utf8");
+    fs.chmodSync(file, 0o755);
+    return file;
+  }
+
+  function groundingProbeManifest(script: string, declaredLedger?: string): string {
+    const envLine =
+      declaredLedger !== undefined
+        ? `\n      env:\n        EVIDENCE_LEDGER_DB: ${declaredLedger}`
+        : "";
+    return `version: 1
+grounding:
+  evidence_ledger:
+    path: ~/evidence/ledger.db
+tools:
+  mcp:
+    - name: grounding-mcp
+      command: [${script}]
+      health:
+        verb: ping
+        timeout_ms: 8000
+      enabled: true${envLine}
+  builtin:
+    known: []
+hooks: []
+policies: []
+`;
+  }
+
+  it.each([
+    {
+      it: "projects EVIDENCE_LEDGER_DB onto the grounding-mcp probe child (the same value apply writes)",
+      declared: undefined,
+      expectValue: (home: string) => path.join(home, "evidence", "ledger.db"),
+    },
+    {
+      it: "the operator-declared EVIDENCE_LEDGER_DB wins over the projection",
+      declared: "/operator/own-ledger.db",
+      expectValue: () => "/operator/own-ledger.db",
+    },
+  ])("$it", async (c) => {
+    const dumpDir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-doctor-gdump-"));
+    cleanups.push(() => fs.rmSync(dumpDir, { recursive: true, force: true }));
+    const dump = path.join(dumpDir, "env.txt");
+    const script = makeProbeScript(`#!/bin/sh\n/usr/bin/env > '${dump}'\nexit 3\n`);
+    const home = makeFixture({});
+    const fixture = makeFixture({
+      "harness.yaml": groundingProbeManifest(script, c.declared),
+    });
+    await doctor({
+      configPath: path.join(fixture, "harness.yaml"),
+      homeOverride: home,
+      envOverride: {},
+      probeEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      claudeMcpExec: NO_CLAUDE_CLI,
+      npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+    });
+    const envText = fs.readFileSync(dump, "utf8");
+    expect(envText).toContain(`EVIDENCE_LEDGER_DB=${c.expectValue(home)}\n`);
+    // The projection is not a licence to leak the parent: a name outside
+    // the list still does not reach the child.
+    expect(envText).not.toContain("VITEST=");
+  });
+
+  it("the version probe child sees allowlisted names only, not the operator's secrets", async () => {
+    const script = makeProbeScript(
+      "#!/bin/sh\nenv | cut -d= -f1 | sort | tr '\\n' ' '\n",
+    );
+    const home = makeFixture({
+      "harness.yaml": `version: 1
+hooks: []
+policies: []
+tools:
+  mcp:
+    - name: env-probe
+      command: [env-probe-bin]
+      min_version: "1.0.0"
+      version_command: [${script}]
+  builtin:
+    known: []
+`,
+    });
+    process.env["HARNESS_DOCTOR_PROBE_SECRET"] = "leak-me";
+    try {
+      const report = await doctor({
+        configPath: path.join(home, "harness.yaml"),
+        homeOverride: home,
+        mcpProbe: new FakeProbe({ "env-probe": { kind: "missing-verb" } }),
+        versionProbe: defaultVersionProbe,
+        pathEnv: "",
+        claudeMcpExec: NO_CLAUDE_CLI,
+        npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+      });
+      const line = report.tools.mcpVersions.find((v) => v.name === "env-probe")?.message ?? "";
+      // The names (and only the names) come back through the unparsed-version
+      // echo of the probe's stdout.
+      expect(line).toMatch(/\bPATH\b/);
+      expect(line).toMatch(/\bHOME\b/);
+      expect(line).not.toMatch(/\bHARNESS_DOCTOR_PROBE_SECRET\b/);
+      expect(line).not.toMatch(/\bVITEST\b/);
+      expect(line).not.toContain("leak-me");
+    } finally {
+      delete process.env["HARNESS_DOCTOR_PROBE_SECRET"];
+    }
+  }, 20_000);
+
+  it("renders the probe-environment hint under a failed MCP line, and under a clean-exit no-response line", async () => {
+    const home = makeFixture({
+      "harness.yaml": `version: 1
+hooks: []
+policies: []
+tools:
+  mcp:
+    - name: needs-token
+      command: [/usr/bin/true]
+      health: { verb: ping, timeout_ms: 1000 }
+      enabled: true
+    - name: clean-exit
+      command: [/usr/bin/true]
+      health: { verb: ping, timeout_ms: 1000 }
+      enabled: true
+  builtin:
+    known: []
+`,
+    });
+    const probe = new FakeProbe({
+      "needs-token": {
+        kind: "error",
+        latencyMs: 30,
+        message: "process exit 1: Error: MISSING_OAUTH is not set",
+        envHint:
+          "likely cause: this probe passes a reduced environment and does not pass " +
+          "`MISSING_OAUTH`, which the server's output names; declare it under this server's `env:`",
+      },
+      "clean-exit": {
+        kind: "no-response",
+        latencyMs: 20,
+        phase: "initialize",
+        envHint:
+          "the probe passes a reduced environment (a fixed allowlist of variable names, " +
+          "plus a declared `env:` for an MCP server); a variable the server needs may be missing",
+      },
+    });
+    const report = await doctor({
+      configPath: path.join(home, "harness.yaml"),
+      homeOverride: home,
+      mcpProbe: probe,
+      versionProbe: () => null,
+      pathEnv: "",
+      claudeMcpExec: NO_CLAUDE_CLI,
+      npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+    });
+    const text = format(report);
+    expect(text).toContain(
+      "✗ needs-token  FAILED: process exit 1: Error: MISSING_OAUTH is not set",
+    );
+    expect(text).toMatch(
+      /FAILED: process exit 1: Error: MISSING_OAUTH is not set\n\s+likely cause: this probe passes a reduced environment and does not pass `MISSING_OAUTH`/,
+    );
+    expect(text).toMatch(
+      /✗ clean-exit  no JSON-RPC response \(process exited cleanly during initialize\)\n\s+the probe passes a reduced environment/,
+    );
   });
 });

@@ -321,4 +321,293 @@ process.stdin.on("data", (d) => {
       expect(result.outcome.verb).toBe("ping");
     }
   });
+
+  /**
+   * Probe-environment block: the child of a health probe
+   * gets the PROBE_ENV_ALLOWLIST projection of the parent plus the
+   * server's declared `env` (which wins), nothing else; a failed probe
+   * says so, naming a withheld variable only when the server's own stderr
+   * mentions one; and the child is dead, group and all, by the time the
+   * call returns.
+   */
+
+  const ALLOWED_PARENT = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+
+  function envDumpDir(): { dir: string; dump: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-mcp-probe-env-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    return { dir, dump: path.join(dir, "env-dump.txt") };
+  }
+
+  /** Run one probe whose child writes its own environment to a file, then read it back. */
+  async function probeChildEnv(input: {
+    parentEnv: Record<string, string>;
+    declaredEnv?: Record<string, string>;
+  }): Promise<Map<string, string>> {
+    const { dump } = envDumpDir();
+    const script = makeScript(`#!/bin/sh\n/usr/bin/env > '${dump}'\nexit 3\n`);
+    const probe = new RealMcpProbe({ env: input.parentEnv });
+    const result = await probe.call({
+      name: "env-dump",
+      command: [script],
+      health: { verb: "ping", timeout_ms: 8000 },
+      enabled: true,
+      ...(input.declaredEnv !== undefined ? { env: input.declaredEnv } : {}),
+    } as McpServer);
+    // The exit (not a timeout) must win: the probe answered, and the child
+    // had written the dump before it exited.
+    expect(result.outcome.kind).toBe("error");
+    const entries = fs
+      .readFileSync(dump, "utf8")
+      .split("\n")
+      .filter((l) => l.includes("="))
+      .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)] as const);
+    return new Map(entries);
+  }
+
+  const envCases: Array<{
+    it: string;
+    parentEnv: Record<string, string>;
+    declaredEnv?: Record<string, string>;
+    expectHas: Record<string, string>;
+    expectLacks: string[];
+  }> = [
+    {
+      it: "passes an allowlisted parent name",
+      parentEnv: { ...ALLOWED_PARENT, TZ: "Europe/Berlin" },
+      declaredEnv: undefined,
+      expectHas: { PATH: process.env.PATH ?? "/usr/bin:/bin", TZ: "Europe/Berlin" },
+      expectLacks: [] as string[],
+    },
+    {
+      it: "drops an allowlisted parent name the parent does not set (absent, not empty)",
+      parentEnv: { ...ALLOWED_PARENT },
+      declaredEnv: undefined,
+      expectHas: {},
+      expectLacks: ["TZ"],
+    },
+    {
+      it: "withholds a parent name outside the list, name and value",
+      parentEnv: { ...ALLOWED_PARENT, HARNESS_PROBE_SECRET: "leaked-value" },
+      declaredEnv: undefined,
+      expectHas: {},
+      expectLacks: ["HARNESS_PROBE_SECRET", "leaked-value"],
+    },
+    {
+      it: "withholds NODE_TLS_REJECT_UNAUTHORIZED even when the parent sets it",
+      parentEnv: { ...ALLOWED_PARENT, NODE_TLS_REJECT_UNAUTHORIZED: "1" },
+      declaredEnv: undefined,
+      expectHas: {},
+      expectLacks: ["NODE_TLS_REJECT_UNAUTHORIZED"],
+    },
+    {
+      it: "passes an LC_* locale name (prefix, not a fixed name)",
+      parentEnv: { ...ALLOWED_PARENT, LC_ALL: "C.UTF-8" },
+      declaredEnv: undefined,
+      expectHas: { LC_ALL: "C.UTF-8" },
+      expectLacks: [],
+    },
+    {
+      it: "the declared env wins over the same allowlisted parent name",
+      parentEnv: { ...ALLOWED_PARENT, PATH: "/parent/bin" },
+      declaredEnv: { PATH: "/declared/bin" },
+      expectHas: { PATH: "/declared/bin" },
+      expectLacks: ["/parent/bin"],
+    },
+    {
+      it: "a declared name outside the list reaches the child on its own",
+      parentEnv: { ...ALLOWED_PARENT },
+      declaredEnv: { HARNESS_SERVER_URL: "https://example.invalid" },
+      expectHas: { HARNESS_SERVER_URL: "https://example.invalid" },
+      expectLacks: [],
+    },
+    {
+      it: "a declared empty value reaches the child (declared beats absent)",
+      parentEnv: { ...ALLOWED_PARENT },
+      declaredEnv: { HARNESS_EMPTY_FLAG: "" },
+      expectHas: { HARNESS_EMPTY_FLAG: "" },
+      expectLacks: [],
+    },
+  ];
+
+  it.each(envCases)("the probe child environment: $it", async (c) => {
+    const env = await probeChildEnv({
+      parentEnv: c.parentEnv,
+      ...(c.declaredEnv !== undefined ? { declaredEnv: c.declaredEnv } : {}),
+    });
+    for (const [name, value] of Object.entries(c.expectHas)) {
+      expect(env.get(name)).toBe(value);
+    }
+    for (const absent of c.expectLacks) {
+      const leaked =
+        [...env.keys()].some((k) => k === absent) ||
+        [...env.values()].some((v) => v === absent);
+      expect(leaked, `expected ${absent} not to reach the child`).toBe(false);
+    }
+  });
+
+  // Poll until the pid is gone (ESRCH). A process killed by the group
+  // SIGKILL can be a not-yet-reaped zombie for a moment after it dies,
+  // during which signal 0 still succeeds; only an ESRCH proves it is gone.
+  async function expectDead(pid: number): Promise<void> {
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      try {
+        process.kill(pid, 0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ESRCH") return;
+        throw err;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`pid ${pid} is still alive after the probe returned`);
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  // The teardown ends the WHOLE process group, not just the direct child,
+  // and does so no matter when the direct child stopped: outliving the
+  // SIGTERM grace, dying on SIGTERM, or exiting on its own before the
+  // teardown. The grandchild ignores SIGTERM throughout, so only the group
+  // SIGKILL reaches it. If that kill is dropped or skipped whenever the
+  // direct child is no longer around, the grandchild survives and the pid
+  // check below fails.
+  it.each([
+    {
+      mode: "stubborn",
+      it: "outlives the SIGTERM grace, then the group SIGKILL ends the launcher and its grandchild",
+      expectKind: "error",
+      minElapsed: 2000,
+      maxElapsed: 6000,
+    },
+    {
+      mode: "term-exits",
+      it: "the launcher dies on SIGTERM, and the grandchild that ignores it is killed by the group SIGKILL",
+      expectKind: "error",
+      minElapsed: 0,
+      maxElapsed: 2000,
+    },
+    {
+      mode: "exits-now",
+      it: "a launcher that already exited still has its SIGTERM-ignoring grandchild killed by the group SIGKILL",
+      expectKind: "no-response",
+      minElapsed: 0,
+      maxElapsed: 2000,
+    },
+  ])("teardown ends the whole group: $it", async (c) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-mcp-teardown-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const stubborn = path.join(dir, "stubborn.js");
+    fs.writeFileSync(
+      stubborn,
+      'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 60000);\n',
+      "utf8",
+    );
+    const launcher = path.join(dir, "launcher.js");
+    fs.writeFileSync(
+      launcher,
+      `const cp = require("child_process");
+const fs = require("fs");
+const [dir, stub, mode] = process.argv.slice(2);
+const g = cp.spawn(process.execPath, [stub]);
+fs.writeFileSync(dir + "/grand", String(g.pid));
+fs.writeFileSync(dir + "/pid", String(process.pid));
+if (mode === "stubborn") { process.on("SIGTERM", () => {}); setInterval(() => {}, 1e6); }
+else if (mode === "exits-now") { process.exit(0); }
+else { setInterval(() => {}, 1e6); }
+`,
+      "utf8",
+    );
+    const probe = new RealMcpProbe();
+    const start = Date.now();
+    const result = await probe.call({
+      name: "group",
+      command: [process.execPath, launcher, dir, stubborn, c.mode],
+      health: { verb: "ping", timeout_ms: 250 },
+      enabled: true,
+    } as McpServer);
+    const elapsed = Date.now() - start;
+    expect(result.outcome.kind).toBe(c.expectKind);
+    expect(elapsed).toBeGreaterThanOrEqual(c.minElapsed);
+    expect(elapsed).toBeLessThan(c.maxElapsed);
+    await expectDead(Number(fs.readFileSync(path.join(dir, "grand"), "utf8").trim()));
+    await expectDead(Number(fs.readFileSync(path.join(dir, "pid"), "utf8").trim()));
+  }, 15_000);
+
+  it("answers at once for a binary that cannot be started (no teardown wait)", async () => {
+    const probe = new RealMcpProbe();
+    const start = Date.now();
+    const result = await probe.call({
+      name: "ghost-mcp-fast",
+      command: ["definitely-not-a-real-binary"],
+      health: { verb: "ping", timeout_ms: 8000 },
+      enabled: true,
+    } as McpServer);
+    const elapsed = Date.now() - start;
+    expect(result.outcome.kind).toBe("error");
+    // A failed spawn emits no 'exit': the probe must not sit through the
+    // SIGTERM grace (nor the verb timeout) waiting for one.
+    expect(elapsed).toBeLessThan(1500);
+  });
+
+  it.each([
+    {
+      it: "names a withheld variable the server's stderr mentions",
+      parentEnv: { ...ALLOWED_PARENT, HARNESS_MISSING_ONE: "secret-value" },
+      declaredEnv: undefined,
+      stderrLine: "Error: HARNESS_MISSING_ONE is not set",
+      expectNamed: true,
+    },
+    {
+      it: "says only the reduced-environment sentence when the stderr names nothing withheld",
+      parentEnv: { ...ALLOWED_PARENT },
+      declaredEnv: undefined,
+      stderrLine: "database connection refused",
+      expectNamed: false,
+    },
+    {
+      it: "does not name a variable the server declares itself (declared is not withheld)",
+      parentEnv: { ...ALLOWED_PARENT, HARNESS_MISSING_ONE: "secret-value" },
+      declaredEnv: { HARNESS_MISSING_ONE: "declared-value" },
+      stderrLine: "Error: HARNESS_MISSING_ONE is not set",
+      expectNamed: false,
+    },
+  ])("a failed probe line: $it", async (c) => {
+    const script = makeScript(`#!/bin/sh\necho '${c.stderrLine}' >&2\nexit 1\n`);
+    const probe = new RealMcpProbe({ env: c.parentEnv });
+    const result = await probe.call({
+      name: "failing",
+      command: [script],
+      health: { verb: "ping", timeout_ms: 8000 },
+      enabled: true,
+      ...(c.declaredEnv !== undefined ? { env: c.declaredEnv } : {}),
+    } as McpServer);
+    expect(result.outcome.kind).toBe("error");
+    if (result.outcome.kind !== "error") return;
+    expect(result.outcome.envHint).toBeDefined();
+    if (c.expectNamed) {
+      expect(result.outcome.envHint).toContain("HARNESS_MISSING_ONE");
+      expect(result.outcome.envHint).toMatch(/`env:/);
+      // Name only: never the value.
+      expect(result.outcome.envHint).not.toContain("secret-value");
+    } else {
+      expect(result.outcome.envHint).toMatch(/reduced environment/);
+      expect(result.outcome.envHint).not.toContain("HARNESS_MISSING_ONE");
+    }
+  });
+
+  it("a clean exit-0 no-response carries the same probe-environment hint", async () => {
+    const script = makeScript("#!/bin/sh\nexit 0\n");
+    const probe = new RealMcpProbe({ env: { ...ALLOWED_PARENT } });
+    const result = await probe.call({
+      name: "silent",
+      command: [script],
+      health: { verb: "ping", timeout_ms: 8000 },
+      enabled: true,
+    } as McpServer);
+    expect(result.outcome.kind).toBe("no-response");
+    if (result.outcome.kind === "no-response") {
+      expect(result.outcome.envHint).toMatch(/reduced environment/);
+    }
+  });
 });

@@ -15,6 +15,7 @@ function mcpLines(r: McpProbeResult, shallow: boolean): string[] {
     case "error": {
       const out = [`    ✗ ${r.name}  FAILED: ${r.outcome.message}`];
       if (r.outcome.pathHint) out.push(`      ${r.outcome.pathHint}`);
+      if (r.outcome.envHint) out.push(`      ${r.outcome.envHint}`);
       return out;
     }
     case "no-response": {
@@ -25,7 +26,9 @@ function mcpLines(r: McpProbeResult, shallow: boolean): string[] {
         r.outcome.phase === "initialize"
           ? "initialize"
           : `${r.outcome.verb ?? "verb"} call`;
-      return [`    ✗ ${r.name}  no JSON-RPC response (process exited cleanly during ${phase})`];
+      const out = [`    ✗ ${r.name}  no JSON-RPC response (process exited cleanly during ${phase})`];
+      if (r.outcome.envHint) out.push(`      ${r.outcome.envHint}`);
+      return out;
     }
     case "missing-verb":
       return [`    ? ${r.name}  unknown — no health verb declared`];

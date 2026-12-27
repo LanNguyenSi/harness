@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { McpServer } from "../schema/index.js";
 import { VERSION } from "../version.js";
+import { buildProbeEnv, withheldVariableHint } from "./probe-env.js";
 
 export type McpProbeOutcome =
   | { kind: "healthy"; latencyMs: number }
@@ -21,6 +22,14 @@ export type McpProbeOutcome =
        * binary is found to actually exist there, just not on PATH.
        */
       pathHint?: string;
+      /**
+       * One-line probe-environment remediation: names a variable the probe
+       * withheld whose name the server's own stderr mentions, or says once
+       * that the probe runs with a reduced environment. Set on every
+       * failure outcome that could be an unset variable; never on
+       * `healthy` / `disabled` / `missing-verb`.
+       */
+      envHint?: string;
     }
   /**
    * Server exited with code 0 BEFORE the doctor received a JSON-RPC
@@ -29,7 +38,14 @@ export type McpProbeOutcome =
    * stdio mode) rather than a broken server. Format renders this
    * without the "FAILED:" prefix that `error` carries.
    */
-  | { kind: "no-response"; latencyMs: number; phase: "initialize" | "verb"; verb?: string }
+  | {
+      kind: "no-response";
+      latencyMs: number;
+      phase: "initialize" | "verb";
+      verb?: string;
+      /** Probe-environment remediation line, see the `error` variant. */
+      envHint?: string;
+    }
   | { kind: "missing-verb" }
   | { kind: "disabled" };
 
@@ -38,12 +54,22 @@ export interface McpProbeResult {
   outcome: McpProbeOutcome;
 }
 
+/** How long a probe child gets to die from SIGTERM before the teardown escalates to SIGKILL. */
+export const TERM_GRACE_MS = 2000;
+
 export interface McpProbe {
   call(server: McpServer): Promise<McpProbeResult>;
 }
 
 export interface RealMcpProbeOptions {
   cwd?: string;
+  /**
+   * Injection point for the environment the probe PROJECTS its child
+   * environment from; defaults to `process.env`. Documented (and used) for
+   * tests: the projection under test is a function of this input, and no
+   * production caller overrides it.
+   */
+  env?: NodeJS.ProcessEnv;
 }
 
 interface PendingResponse {
@@ -108,12 +134,25 @@ async function runRealProbe(
   const timeoutMs = server.health.timeout_ms ?? 5000;
   const start = Date.now();
 
+  // The child environment: only the names PROBE_ENV_ALLOWLIST carries that
+  // the parent sets, plus this server's declared `env` (which wins). The
+  // same projection the version probe uses, see src/probes/probe-env.ts.
+  const probeEnv = buildProbeEnv(server.env, {
+    ...(opts.env !== undefined ? { parentEnv: opts.env } : {}),
+  });
+
   let child: ChildProcessWithoutNullStreams;
   try {
     child = spawn(exe, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...(server.env ?? {}) },
+      env: probeEnv.env,
       stdio: ["pipe", "pipe", "pipe"],
+      // POSIX: put the server in its own process group so the teardown
+      // below can SIGKILL everything it forked (npx/uvx start
+      // grandchildren that would otherwise hold the pipes open and outlive
+      // the probe). Windows has no process groups; there the probe kills
+      // the child it started, nothing else.
+      detached: process.platform !== "win32",
     });
   } catch (err) {
     return {
@@ -225,6 +264,74 @@ async function runRealProbe(
     timers.clear();
   }
 
+  // Remediation line for a failure that could be an unset variable: name
+  // the withheld variable the server's own stderr mentions, else say once
+  // that the probe passes a reduced environment (src/probes/probe-env.ts).
+  function envHint(): string {
+    return withheldVariableHint(stderrBuf, probeEnv.withheldNames);
+  }
+
+  /** Resolve `true` when the child exits, `false` when `ms` pass first. */
+  function waitExit(ms: number): Promise<boolean> {
+    if (processExited) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const onExit = (): void => {
+        clearTimeout(t);
+        timers.delete(t);
+        resolve(true);
+      };
+      const t = setTimeout(() => {
+        timers.delete(t);
+        child.off("exit", onExit);
+        resolve(false);
+      }, ms);
+      t.unref();
+      timers.add(t);
+      child.once("exit", onExit);
+    });
+  }
+
+  // End what the probe started and leave nothing behind. The child leads
+  // its own process group (POSIX, `detached`), so a signal aimed at the
+  // group reaches everything it forked, not just the process the probe
+  // started. stdin ends; SIGTERM to the group; up to TERM_GRACE_MS for a
+  // clean exit; then SIGKILL to the group, sent whether or not the grace
+  // ended the child, and even when the child had already exited, because a
+  // launcher that dies on SIGTERM (or before the teardown) otherwise leaves
+  // a SIGTERM-ignoring grandchild alive holding the pipes open. A pid of
+  // 1 or below is never signalled; a child that never started (a spawn failure emits
+  // no 'exit') is skipped entirely, so the probe answers at once.
+  async function teardown(): Promise<void> {
+    const pid = child.pid;
+    const posix = process.platform !== "win32";
+    if (spawnErr === null && pid !== undefined && pid > 1) {
+      try {
+        child.stdin.end();
+      } catch {
+        /* stdin already closed by the server */
+      }
+      if (!processExited) {
+        try {
+          if (posix) process.kill(-pid, "SIGTERM");
+          else child.kill("SIGTERM");
+        } catch {
+          /* already gone */
+        }
+        await waitExit(TERM_GRACE_MS);
+      }
+      try {
+        if (posix) process.kill(-pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        /* the group / child is already gone */
+      }
+      await waitExit(500);
+    }
+    child.stdout.destroy();
+    child.stderr.destroy();
+    if (!child.stdin.destroyed) child.stdin.destroy();
+  }
+
   try {
     const initResult = await Promise.race([
       send(1, "initialize", {
@@ -251,7 +358,12 @@ async function runRealProbe(
       if (exitCode === 0) {
         return {
           name: server.name,
-          outcome: { kind: "no-response", latencyMs, phase: "initialize" },
+          outcome: {
+            kind: "no-response",
+            latencyMs,
+            phase: "initialize",
+            envHint: envHint(),
+          },
         };
       }
       const trimmed = stderrBuf.trim().split("\n").pop()?.trim() || "(no stderr)";
@@ -263,6 +375,7 @@ async function runRealProbe(
           kind: "error",
           latencyMs,
           message: `process ${status}: ${trimmed}`,
+          envHint: envHint(),
         },
       };
     }
@@ -273,6 +386,7 @@ async function runRealProbe(
           kind: "error",
           latencyMs: Date.now() - start,
           message: `initialize timed out after ${timeoutMs}ms`,
+          envHint: envHint(),
         },
       };
     }
@@ -312,6 +426,7 @@ async function runRealProbe(
             latencyMs,
             phase: "verb",
             verb: server.health.verb,
+            envHint: envHint(),
           },
         };
       }
@@ -322,6 +437,7 @@ async function runRealProbe(
           kind: "error",
           latencyMs,
           message: `process exited during ${server.health.verb}: ${trimmed}`,
+          envHint: envHint(),
         },
       };
     }
@@ -332,6 +448,7 @@ async function runRealProbe(
           kind: "error",
           latencyMs: Date.now() - start,
           message: `${server.health.verb} timed out after ${timeoutMs}ms`,
+          envHint: envHint(),
         },
       };
     }
@@ -353,7 +470,9 @@ async function runRealProbe(
     };
   } finally {
     clearTimers();
-    if (!processExited) child.kill("SIGTERM");
+    // Awaited, so "dead when the probe has returned" is the contract the
+    // caller actually observes, not a best-effort side effect.
+    await teardown();
   }
 }
 
