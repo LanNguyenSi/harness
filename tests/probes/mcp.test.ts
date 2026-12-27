@@ -887,7 +887,7 @@ process.exit(1);
 
   it("leaves no signal listener behind, also not after a failed start", async () => {
     const count = () =>
-      (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => process.listenerCount(s));
+      (["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"] as const).map((s) => process.listenerCount(s));
     const before = count();
     const probe = new RealMcpProbe();
     const call = (command: string[], timeoutMs = 300) =>

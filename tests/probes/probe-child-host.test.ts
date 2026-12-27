@@ -59,7 +59,7 @@ function stubbornScript(dir: string): { command: string[]; pidFile: string } {
   const script = path.join(dir, "stubborn.js");
   fs.writeFileSync(
     script,
-    `for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => {});
+    `for (const s of ["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"]) process.on(s, () => {});
 process.stdin.resume();
 require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 setTimeout(() => process.exit(0), 60000);
@@ -104,6 +104,7 @@ describe.skipIf(process.platform === "win32")("probe children of a signalled har
   it.each([
     { signal: "SIGINT" as const, entry: "server" as const },
     { signal: "SIGTERM" as const, entry: "server" as const },
+    { signal: "SIGQUIT" as const, entry: "server" as const },
     { signal: "SIGHUP" as const, entry: "version command" as const },
     { signal: "SIGINT" as const, entry: "version command" as const },
   ])("$signal ends `harness doctor` by that signal and kills a hung $entry", async (c) => {

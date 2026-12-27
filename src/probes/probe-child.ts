@@ -10,7 +10,7 @@
 // groups: there the child harness started is the only process signalled.
 //
 // A detached child does not get the terminal's Ctrl-C, so while a child lives
-// SIGINT, SIGTERM and SIGHUP are forwarded as a SIGKILL of the live groups.
+// SIGINT, SIGQUIT, SIGTERM and SIGHUP are forwarded as a SIGKILL of the live groups.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { finished } from "node:stream/promises";
@@ -76,7 +76,7 @@ export async function within<T>(ms: number, done: Promise<T>): Promise<T | undef
 }
 
 const live = new Set<ChildProcess>();
-const END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const END_SIGNALS = ["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"] as const;
 
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   const pid = child.pid;

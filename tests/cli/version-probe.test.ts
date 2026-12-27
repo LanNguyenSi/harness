@@ -87,11 +87,14 @@ describe("defaultVersionProbe", () => {
   });
 
   const LIMIT = 64 * 1024;
-  const writes = (bytes: number) => `process.stdout.write("v".repeat(${bytes}))`;
+  const writes = (count: number, char = "v") => `process.stdout.write("${char}".repeat(${count}))`;
 
   it.each([
     { it: "keeps an output of exactly 64 KiB", code: writes(LIMIT), want: LIMIT },
     { it: "fails an output of one byte more", code: writes(LIMIT + 1), want: null },
+    // Three bytes each: 65,535 bytes, then 65,538.
+    { it: "counts bytes and keeps the characters", code: writes(21_845, "\u20ac"), want: 21_845, char: "\u20ac" },
+    { it: "fails more bytes than 64 KiB in fewer characters", code: writes(21_846, "\u20ac"), want: null },
     {
       it: "fails a command that never stops writing, without waiting for the limit",
       // It ignores the write errors of a closed pipe, so only a kill ends it.
@@ -101,7 +104,7 @@ describe("defaultVersionProbe", () => {
   ])("$it", async (c) => {
     const start = Date.now();
     const out = await defaultVersionProbe([process.execPath, "-e", c.code]);
-    expect(out === null ? null : out.length).toBe(c.want);
+    expect(out).toBe(c.want === null ? null : (c.char ?? "v").repeat(c.want));
     expect(Date.now() - start).toBeLessThan(4000);
   }, 20_000);
 
