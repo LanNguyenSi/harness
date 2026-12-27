@@ -48,7 +48,8 @@ flowchart LR
 ```
 
 The manifest is the source of truth. Everything else is rendered. The
-diagnostics (`validate`, `doctor`, `diff --since-apply`) tell you when
+diagnostics (`validate`, `validate --check-lock` for the rendered
+assets' content drift, `doctor`, `diff --since-apply`) tell you when
 the rendered files have drifted from what the manifest currently says.
 
 ## Install

@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-27T13:54:07Z, doctor awaits its version probes and names the reduced environment on failed lines, docs/CLI.md describes both, and the preAction hook moved in src/cli/index.ts: the claims on doctor and on the shell quoting refusal were re-read against the code. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
+
 - 2026-12-26T06:50:32Z, Private file modes for files with MCP env values and a manifest backup of harness init, plus a reworded comment in install-codex-config.ts: both docs re-read, no claim changed. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
 
 - 2026-12-24T09:35:01Z, Name refusal of harness add and escaped result lines of harness apply checked against both docs: no claim changed. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.

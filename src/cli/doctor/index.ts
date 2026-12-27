@@ -3,7 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseProbedVersion, compareVersionFloor } from "../../io/version-compare.js";
 import { resolveGeneratedDir } from "../../io/generated-dir.js";
-import { inspectMemory, projectRejectionWarns } from "../../probes/memory.js";
+import {
+  inspectMemoryAsync,
+  projectRejectionWarns,
+  type VersionProbe,
+} from "../../probes/memory.js";
+import { VERSION_PROBE_REDUCED_ENV } from "../../probes/probe-env.js";
 import {
   RealMcpProbe,
   probeAll,
@@ -19,6 +24,7 @@ import {
 import {
   EVIDENCE_LEDGER_DB_ENV,
   GROUNDING_MCP_SERVER_NAME,
+  groundingLedgerEnvValue,
 } from "../apply/generate-settings.js";
 import { parsePackSource } from "../../policy-packs/source.js";
 import { expandPolicyPacks } from "../../policy-packs/expand.js";
@@ -71,7 +77,8 @@ export interface DoctorOptions extends LoaderOptions {
   shallow?: boolean;
   mcpProbe?: McpProbe;
   pathEnv?: string;
-  versionProbe?: (cmd: readonly string[]) => string | null;
+  /** Runs a version command; may answer with the value or a promise of it. */
+  versionProbe?: VersionProbe;
   now?: Date;
   homeOverride?: string;
   /**
@@ -120,11 +127,41 @@ export interface DoctorOptions extends LoaderOptions {
    * report for. Defaults to `process.platform`.
    */
   platform?: NodeJS.Platform;
+  /**
+   * Test-injection knob for the MCP health probes' parent environment: the
+   * environment the probe child's environment is PROJECTED from (see
+   * `src/probes/probe-env.ts`). Defaults to `process.env`; tests inject a
+   * small fake parent to pin which names reach the child. No production
+   * caller sets it.
+   */
+  probeEnv?: NodeJS.ProcessEnv;
 }
 
 export { isDoctorTarget, KNOWN_DOCTOR_TARGETS };
 
 const HOME_PLACEHOLDER = "~";
+
+/**
+ * Hand the MCP health probes the same `EVIDENCE_LEDGER_DB` projection
+ * `harness apply` writes for the grounding-mcp entry
+ * (`projectGroundingEnv` in `src/cli/apply/generate-settings.ts`), so the
+ * probed child gets the environment the registered server gets at runtime
+ * instead of failing on a variable the manifest itself supplies. Same
+ * precedence: an operator-declared `env.EVIDENCE_LEDGER_DB` (truthy,
+ * matching apply's guard) wins and is left untouched. Returns copies; the
+ * manifest objects are never mutated.
+ */
+function serversWithProjectedProbeEnv(manifest: Manifest, servers: McpServer[], home: string): McpServer[] {
+  return servers.map((s) => {
+    if (s.name !== GROUNDING_MCP_SERVER_NAME) return s;
+    const declared = s.env ?? {};
+    if (declared[EVIDENCE_LEDGER_DB_ENV]) return s;
+    return {
+      ...s,
+      env: { ...declared, [EVIDENCE_LEDGER_DB_ENV]: groundingLedgerEnvValue(manifest, home) },
+    };
+  });
+}
 
 function expandHome(p: string, home: string): string {
   if (p === HOME_PLACEHOLDER) return home;
@@ -163,7 +200,11 @@ function pathShadowHint(binaryToken: string, npmBinDir: string | undefined): str
   return undefined;
 }
 
-function checkCli(manifest: Manifest, opts: DoctorOptions, npmBinDir: string | undefined): CliEntryReport[] {
+async function checkCli(
+  manifest: Manifest,
+  opts: DoctorOptions,
+  npmBinDir: string | undefined,
+): Promise<CliEntryReport[]> {
   const out: CliEntryReport[] = [];
   const pathEnv = opts.pathEnv ?? process.env.PATH ?? "";
   const versionProbe = opts.versionProbe ?? (() => null);
@@ -186,12 +227,12 @@ function checkCli(manifest: Manifest, opts: DoctorOptions, npmBinDir: string | u
       continue;
     }
     const versionCmd = cli.version_command ?? [resolved, "--version"];
-    const stdout = versionProbe(versionCmd);
+    const stdout = await versionProbe(versionCmd);
     if (stdout === null) {
       out.push({
         name: cli.name,
         status: "warn",
-        message: `version probe failed for ${versionCmd.join(" ")}`,
+        message: `version probe failed for ${versionCmd.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
       });
       continue;
     }
@@ -245,7 +286,10 @@ function mcpBinary(command: string | string[]): string {
  * still functions; the warning is the drift signal the operator needs
  * to decide whether to `npm i -g <pkg>@latest`.
  */
-function checkMcpVersions(manifest: Manifest, opts: DoctorOptions): McpVersionReport[] {
+async function checkMcpVersions(
+  manifest: Manifest,
+  opts: DoctorOptions,
+): Promise<McpVersionReport[]> {
   const out: McpVersionReport[] = [];
   const versionProbe = opts.versionProbe ?? (() => null);
   for (const mcp of manifest.tools.mcp) {
@@ -261,12 +305,12 @@ function checkMcpVersions(manifest: Manifest, opts: DoctorOptions): McpVersionRe
       continue;
     }
     const versionCmd = mcp.version_command ?? [binary, "--version"];
-    const stdout = versionProbe(versionCmd);
+    const stdout = await versionProbe(versionCmd);
     if (stdout === null) {
       out.push({
         name: mcp.name,
         status: "warn",
-        message: `version probe failed for ${versionCmd.join(" ")}`,
+        message: `version probe failed for ${versionCmd.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
       });
       continue;
     }
@@ -405,21 +449,21 @@ function checkSkills(manifest: Manifest, home: string): { enabled: string[]; mis
   return { enabled, missing };
 }
 
-function checkHookVersion(
+async function checkHookVersion(
   hook: Manifest["hooks"][number],
-  versionProbe: (cmd: readonly string[]) => string | null,
-): HookEntryReport["version"] | undefined {
+  versionProbe: VersionProbe,
+): Promise<HookEntryReport["version"] | undefined> {
   // The schema enforces min_version + version_command both present; this
   // is the safety belt that lets the runtime stay narrowly typed without
   // re-asserting it.
   if (!hook.min_version || !hook.version_command) return undefined;
-  const stdout = versionProbe(hook.version_command);
+  const stdout = await versionProbe(hook.version_command);
   if (stdout === null) {
     return {
       status: "warn",
       kind: "probe_failed",
       actualVersion: null,
-      message: `version probe failed for ${hook.version_command.join(" ")}`,
+      message: `version probe failed for ${hook.version_command.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
     };
   }
   // parseProbedVersion + compareVersionFloor: a hook's own release
@@ -455,26 +499,26 @@ function checkHookVersion(
  * ab634898) so this caching contract has its own focused
  * unit test independent of any particular pack's hook shape.
  */
-export function memoizeVersionProbe(
-  probe: (cmd: readonly string[]) => string | null,
-): (cmd: readonly string[]) => string | null {
-  const cache = new Map<string, string | null>();
-  return (cmd: readonly string[]): string | null => {
+export function memoizeVersionProbe<T extends ReturnType<VersionProbe>>(
+  probe: (cmd: readonly string[]) => T,
+): (cmd: readonly string[]) => T {
+  const cache = new Map<string, T>();
+  return (cmd: readonly string[]): T => {
     const key = JSON.stringify(cmd);
     if (!cache.has(key)) cache.set(key, probe(cmd));
-    return cache.get(key) ?? null;
+    return cache.get(key)!;
   };
 }
 
-function checkHooks(
+async function checkHooks(
   manifest: Manifest,
   home: string,
   opts: Pick<DoctorOptions, "versionProbe">,
-): HookEntryReport[] {
+): Promise<HookEntryReport[]> {
   const versionProbe = opts.versionProbe ?? (() => null);
-  return manifest.hooks.map((hook) => {
+  const entry = async (hook: Manifest["hooks"][number]): Promise<HookEntryReport> => {
     const blockingLabel = hook.blocking === false ? "false" : hook.blocking;
-    const version = checkHookVersion(hook, versionProbe);
+    const version = await checkHookVersion(hook, versionProbe);
     const first = hook.command.trim().split(/\s+/)[0] ?? "";
     const base = (extra: Partial<HookEntryReport>): HookEntryReport => ({
       name: hook.name,
@@ -498,7 +542,11 @@ function checkHooks(
       return base({ status: "error", message: `not executable: ${resolved}` });
     }
     return base({ status: "ok" });
-  });
+  };
+  // One after the other: version commands do not run in parallel.
+  const out: HookEntryReport[] = [];
+  for (const hook of manifest.hooks) out.push(await entry(hook));
+  return out;
 }
 
 function packExpansionRuntimeReport(
@@ -753,7 +801,9 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // machine-level install it describes.
   const { manifest, resolved, warnings: postureWarnings } = loadManifest(opts);
   const home = opts.homeOverride ?? opts.homeDir ?? os.homedir();
-  const probe = opts.mcpProbe ?? new RealMcpProbe();
+  const probe =
+    opts.mcpProbe ??
+    new RealMcpProbe({ ...(opts.probeEnv !== undefined ? { env: opts.probeEnv } : {}) });
 
   // Resolved ahead of the MCP / CLI checks (moved up from its previous
   // spot near the end of this function) so both can use it for the
@@ -778,7 +828,11 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
               : { kind: "missing-verb" },
       }))
     : await probeAll(
-        manifest.tools.mcp.filter((s) => s.enabled !== false),
+        serversWithProjectedProbeEnv(
+          manifest,
+          manifest.tools.mcp.filter((s) => s.enabled !== false),
+          home,
+        ),
         probe,
       ).then((live) => {
         const map = new Map(live.map((r) => [r.name, r]));
@@ -803,8 +857,8 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
     }
   }
 
-  const cli = checkCli(manifest, opts, npmBinDir);
-  const mcpVersions = checkMcpVersions(manifest, opts);
+  const cli = await checkCli(manifest, opts, npmBinDir);
+  const mcpVersions = await checkMcpVersions(manifest, opts);
   const skills = checkSkills(manifest, home);
   const tools: ToolsSection = {
     mcp: mcpResults,
@@ -814,7 +868,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
     skillsRequiredMissing: skills.missing,
   };
 
-  const memory = inspectMemory(manifest, {
+  const memory = await inspectMemoryAsync(manifest, {
     homeDir: home,
     project: opts.project,
     now: opts.now,
@@ -826,7 +880,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // `version_command` spawn the underlying binary once per `doctor` run
   // (task 6993d9b5, task ab634898).
   const dedupedVersionProbe = memoizeVersionProbe(opts.versionProbe ?? (() => null));
-  const hooks = checkHooks(manifest, home, { versionProbe: dedupedVersionProbe });
+  const hooks = await checkHooks(manifest, home, { versionProbe: dedupedVersionProbe });
   // generatedDir resolved the same way apply.ts / interactive.ts resolve
   // it, so the runtime below is read from the very `.last-apply` apply
   // reads.

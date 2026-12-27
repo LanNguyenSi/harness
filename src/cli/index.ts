@@ -1,23 +1,44 @@
-import { spawnSync } from "node:child_process";
 import { Command } from "commander";
+import { startProbeChild, within, type ProbeChild } from "../probes/probe-child.js";
+import { buildProbeEnv } from "../probes/probe-env.js";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
 import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
-// Production version probe for `harness doctor`: synchronous --version
-// invocation with a 5s timeout. Tests inject their own probe; the CLI
-// entrypoint wires this default. Same shape as `cli/doctor/codex.ts`.
-export function defaultVersionProbe(cmd: readonly string[]): string | null {
-  if (cmd.length === 0) return null;
+// Production version probe for `harness doctor`: one version command with a
+// 5s limit and at most 64 KiB of output; `null` when it fails. Tests inject
+// their own probe; the CLI entrypoint wires this default.
+//
+// The child gets the projected probe environment (`src/probes/probe-env.ts`),
+// the same projection the MCP health probe uses; a version command has no
+// declared `env:` behind it, so it sees the allowlist projection only. Its
+// process group, what happens when harness is signalled, and the teardown are
+// the shared helper's (`src/probes/probe-child.ts`): the group is SIGKILLed
+// at once, also after a success, because a launcher (`npx`, `uvx`) can leave
+// a grandchild running once the command itself printed its version.
+
+const VERSION_PROBE_TIMEOUT_MS = 5_000;
+const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
+
+export async function defaultVersionProbe(cmd: readonly string[]): Promise<string | null> {
+  const [exe, ...args] = cmd;
+  if (exe === undefined) return null;
+  let child: ProbeChild;
   try {
-    const result = spawnSync(cmd[0]!, cmd.slice(1), {
-      encoding: "utf8",
-      timeout: 5_000,
+    child = startProbeChild({
+      exe,
+      args,
+      env: buildProbeEnv().env,
+      kind: "command",
+      stdoutLimit: VERSION_PROBE_OUTPUT_BYTES,
     });
-    if (result.status !== 0 || result.error) return null;
-    return (result.stdout ?? "").trim() || null;
   } catch {
     return null;
   }
+  const exit = await within(VERSION_PROBE_TIMEOUT_MS, child.exited);
+  await child.end();
+  if (exit?.kind !== "exit" || exit.code !== 0) return null;
+  // Empty once the output went over the limit, so that fails too.
+  return child.stdoutText().trim() || null;
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../io/display-text.js";

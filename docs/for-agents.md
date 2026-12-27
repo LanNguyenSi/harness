@@ -86,7 +86,7 @@ operator-driven flows.
 | `describe` | read-only | effective merged manifest as YAML or JSON. `--pillar` filters. |
 | `list <category>` | read-only | flat row-per-entry table. categories: mcp, cli, skills, memories, hooks; any other name is a usage error. |
 | `validate` | read-only | schema + asset checks. `--check-lock` adds drift detection. |
-| `doctor` | read-only | health summary. `--shallow` skips MCP probes. |
+| `doctor` | read-only (writes nothing; a full run does start processes) | health summary. A full run starts every enabled `tools.mcp[]` server (health verb) and every declared version command, each in the reduced probe environment (see `docs/CLI.md`). `--shallow` skips exactly three things: the MCP health probes (no MCP server is started; each server is reported manifest-only), the live `claude mcp list` registration check (reported as not probed), and the `npm prefix -g` npm-global-bin probe. Everything else still runs under `--shallow`, including every declared version command (`tools.cli[]`, `tools.mcp[]`, `hooks[]`, `memory.router` with a `min_version`), the hook path/executable checks, policy-pack resolution and config checks, the grounding ledger-path check, the dead `mcpServers` block check in the `settings.json` doctor reads, hook liveness against the live runtime config, the memory directory and staleness checks, and the `harness`-on-PATH check for an installed guarded hook. |
 | `diff` | read-only | manifest vs git ref or `--since-apply` last-rendered output. |
 | `apply` | mutating | renders manifest to `harness.generated/` (or `--target`), updates `harness.lock`. |
 | `add` | mutating | mutates `harness.yaml` in place to add an mcp / cli / skill / hook entry. |
@@ -95,7 +95,7 @@ operator-driven flows.
 | `init --interactive` | mutating | operator-facing wizard (`@inquirer/prompts`). Detects env, picks a profile, writes the manifest. Not for agent driver scripts. |
 | `init --probe` | read-only | prints a JSON snapshot of detected runtimes + MCPs + manifest; no writes. |
 | `adopt` | mutating | reverse engineers a manifest from an existing settings.json. |
-| `export` | read-only (writes a file only with `-o <file>`) | prints the operator-declared manifest (overrides merged) to stdout; `-o <file>` writes it to a file instead. |
+| `export` | read-only (writes a file only with `-o <file>`) | prints the merged effective manifest (the base manifest with the machine and `--project` override layers merged, exactly what every other verb loads) to stdout; `-o <file>` writes it to a file instead. |
 | `pack add / remove / list / reseed` | mutating (add/remove/reseed), read-only (list) | manages `policy_packs:` entries in the manifest. One builtin pack: `branch-protection`. `reseed <name>` pulls the shipped template's config back onto a drifted entry. |
 | `doctor --target codex` | read-only | verifies Codex adapter wiring after `apply --runtime codex`. `--json` for machine-readable output. |
 | `doctor --target opencode` | read-only | verifies opencode adapter wiring after `apply --runtime opencode` (config artefact presence/banner + every projected MCP server's command resolves on PATH). `--json` for machine-readable output. |
