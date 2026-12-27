@@ -548,66 +548,367 @@ else { setInterval(() => {}, 1e6); }
     // A failed spawn emits no 'exit': the probe must not sit through the
     // SIGTERM grace (nor the verb timeout) waiting for one.
     expect(elapsed).toBeLessThan(1500);
+    // Nothing started, so the reduced environment is not the story.
+    if (result.outcome.kind === "error") expect(result.outcome.envHint).toBeUndefined();
   });
 
-  it.each([
+  /**
+   * A stdio server that behaves as `plan` says: `stderr` at start, then per
+   * request an error answer, a result, an exit, a flood or silence.
+   */
+  function fakeServer(plan: {
+    stderr?: string;
+    initialize?: FakeStep;
+    verb?: FakeStep;
+  }): string[] {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-mcp-fake-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "server.js");
+    fs.writeFileSync(
+      file,
+      `const plan = ${JSON.stringify(plan)};
+if (plan.stderr) process.stderr.write(plan.stderr);
+let buf = "";
+const reply = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+function step(id, s) {
+  if (s === undefined) return reply({ jsonrpc: "2.0", id, result: {} });
+  // Exit only once stderr is flushed: a write to a pipe is asynchronous.
+  if (s.exit !== undefined) return process.stderr.write("", () => process.exit(s.exit));
+  if (s.error) return reply({ jsonrpc: "2.0", id, error: s.error });
+  if (s.resultBytes) return reply({ jsonrpc: "2.0", id, result: "x".repeat(s.resultBytes) });
+  if (s.unterminatedBytes) process.stdout.write("x".repeat(s.unterminatedBytes));
+}
+process.stdin.on("data", (d) => {
+  buf += d;
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const msg = JSON.parse(buf.slice(0, nl));
+    buf = buf.slice(nl + 1);
+    if (msg.id === 1) step(1, plan.initialize);
+    if (msg.id === 2) step(2, plan.verb);
+  }
+});
+`,
+      "utf8",
+    );
+    return [process.execPath, file];
+  }
+
+  type FakeStep =
+    | { exit: number }
+    | { error: { code: number; message: string; data?: unknown } }
+    | { resultBytes: number }
+    | { unterminatedBytes: number }
+    | { silent: true };
+
+  const MIB = 1024 * 1024;
+  const LINE_LIMIT = 8 * MIB;
+  // The length of an answer to request 2 around its result string.
+  const FRAME = JSON.stringify({ jsonrpc: "2.0", id: 2, result: "" }).length;
+  const NAMING = "Error: HARNESS_MISSING_ONE is not set\n";
+
+  const failureCases: Array<{
+    it: string;
+    stderr?: string;
+    initialize?: FakeStep;
+    verb?: FakeStep;
+    declaredEnv?: Record<string, string>;
+    timeoutMs?: number;
+    kind: "error" | "no-response";
+    message?: RegExp;
+    named: boolean;
+  }> = [
     {
-      it: "names a withheld variable the server's stderr mentions",
-      parentEnv: { ...ALLOWED_PARENT, HARNESS_MISSING_ONE: "secret-value" },
-      declaredEnv: undefined,
-      stderrLine: "Error: HARNESS_MISSING_ONE is not set",
-      expectNamed: true,
+      it: "initialize exit 1, stderr names it",
+      stderr: NAMING,
+      initialize: { exit: 1 },
+      kind: "error",
+      message: /^process exit 1: Error: HARNESS_MISSING_ONE is not set$/,
+      named: true,
     },
     {
-      it: "says only the reduced-environment sentence when the stderr names nothing withheld",
-      parentEnv: { ...ALLOWED_PARENT },
-      declaredEnv: undefined,
-      stderrLine: "database connection refused",
-      expectNamed: false,
+      it: "stderr names nothing withheld",
+      stderr: "database connection refused\n",
+      initialize: { exit: 1 },
+      kind: "error",
+      named: false,
     },
     {
-      it: "does not name a variable the server declares itself (declared is not withheld)",
-      parentEnv: { ...ALLOWED_PARENT, HARNESS_MISSING_ONE: "secret-value" },
+      it: "a variable the server declares itself is not withheld",
+      stderr: NAMING,
+      initialize: { exit: 1 },
       declaredEnv: { HARNESS_MISSING_ONE: "declared-value" },
-      stderrLine: "Error: HARNESS_MISSING_ONE is not set",
-      expectNamed: false,
+      kind: "error",
+      named: false,
     },
-  ])("a failed probe line: $it", async (c) => {
-    const script = makeScript(`#!/bin/sh\necho '${c.stderrLine}' >&2\nexit 1\n`);
-    const probe = new RealMcpProbe({ env: c.parentEnv });
+    {
+      it: "initialize clean exit",
+      stderr: NAMING,
+      initialize: { exit: 0 },
+      kind: "no-response",
+      named: true,
+    },
+    {
+      it: "initialize timeout",
+      stderr: NAMING,
+      initialize: { silent: true },
+      timeoutMs: 3000,
+      kind: "error",
+      message: /^initialize timed out after 3000ms$/,
+      named: true,
+    },
+    {
+      it: "verb clean exit",
+      stderr: NAMING,
+      verb: { exit: 0 },
+      kind: "no-response",
+      named: true,
+    },
+    {
+      it: "verb exit 3",
+      stderr: NAMING,
+      verb: { exit: 3 },
+      kind: "error",
+      message: /^process exited during ping: Error: HARNESS_MISSING_ONE is not set$/,
+      named: true,
+    },
+    {
+      it: "verb timeout",
+      stderr: NAMING,
+      verb: { silent: true },
+      timeoutMs: 3000,
+      kind: "error",
+      message: /^ping timed out after 3000ms$/,
+      named: true,
+    },
+    {
+      it: "verb error answer, the message names it",
+      verb: { error: { code: -32000, message: "HARNESS_MISSING_ONE is not set" } },
+      kind: "error",
+      message: /^HARNESS_MISSING_ONE is not set$/,
+      named: true,
+    },
+    {
+      it: "verb error answer, only the data names it",
+      verb: { error: { code: -32000, message: "setup", data: { need: "HARNESS_MISSING_ONE" } } },
+      kind: "error",
+      message: /^setup$/,
+      named: true,
+    },
+    {
+      it: "only the initialize error answer names it",
+      initialize: { error: { code: -32000, message: "HARNESS_MISSING_ONE is not set" } },
+      verb: { error: { code: -32002, message: "server not initialized" } },
+      kind: "error",
+      message: /^server not initialized$/,
+      named: true,
+    },
+    {
+      it: "a line over the limit, never ended",
+      stderr: NAMING,
+      verb: { unterminatedBytes: 9 * MIB },
+      kind: "error",
+      message: /^server wrote a line longer than 8388608 characters$/,
+      named: true,
+    },
+    {
+      it: "a line over the limit, ended",
+      verb: { resultBytes: LINE_LIMIT + 1 - FRAME },
+      kind: "error",
+      message: /^server wrote a line longer than 8388608 characters$/,
+      named: false,
+    },
+    {
+      it: "a large stderr keeps its last line",
+      stderr: `${"noise\n".repeat(200_000)}${NAMING}`,
+      initialize: { exit: 1 },
+      kind: "error",
+      message: /^process exit 1: Error: HARNESS_MISSING_ONE is not set$/,
+      named: true,
+    },
+    {
+      it: "a large stderr drops its start",
+      stderr: `${NAMING}${"noise\n".repeat(200_000)}`,
+      initialize: { exit: 1 },
+      kind: "error",
+      message: /^process exit 1: noise$/,
+      named: false,
+    },
+  ];
+
+  it.each(failureCases)("a failed probe line: $it", async (c) => {
+    const plan = {
+      ...(c.stderr !== undefined ? { stderr: c.stderr } : {}),
+      ...(c.initialize !== undefined ? { initialize: c.initialize } : {}),
+      ...(c.verb !== undefined ? { verb: c.verb } : {}),
+    };
+    const probe = new RealMcpProbe({
+      env: { ...ALLOWED_PARENT, HARNESS_MISSING_ONE: "secret-value" },
+    });
     const result = await probe.call({
       name: "failing",
-      command: [script],
-      health: { verb: "ping", timeout_ms: 8000 },
+      command: fakeServer(plan),
+      health: { verb: "ping", timeout_ms: c.timeoutMs ?? 15_000 },
       enabled: true,
       ...(c.declaredEnv !== undefined ? { env: c.declaredEnv } : {}),
     } as McpServer);
-    expect(result.outcome.kind).toBe("error");
-    if (result.outcome.kind !== "error") return;
-    expect(result.outcome.envHint).toBeDefined();
-    if (c.expectNamed) {
-      expect(result.outcome.envHint).toContain("HARNESS_MISSING_ONE");
-      expect(result.outcome.envHint).toMatch(/`env:/);
+    const outcome = result.outcome;
+    expect(outcome.kind).toBe(c.kind);
+    if (outcome.kind !== "error" && outcome.kind !== "no-response") return;
+    if (c.message && outcome.kind === "error") expect(outcome.message).toMatch(c.message);
+    if (c.named) {
+      expect(outcome.envHint).toContain("`HARNESS_MISSING_ONE`");
       // Name only: never the value.
-      expect(result.outcome.envHint).not.toContain("secret-value");
+      expect(outcome.envHint).not.toContain("secret-value");
     } else {
-      expect(result.outcome.envHint).toMatch(/reduced environment/);
-      expect(result.outcome.envHint).not.toContain("HARNESS_MISSING_ONE");
+      expect(outcome.envHint).toMatch(/^the probe passes a reduced environment/);
     }
-  });
+  }, 30_000);
 
-  it("a clean exit-0 no-response carries the same probe-environment hint", async () => {
-    const script = makeScript("#!/bin/sh\nexit 0\n");
-    const probe = new RealMcpProbe({ env: { ...ALLOWED_PARENT } });
-    const result = await probe.call({
-      name: "silent",
-      command: [script],
-      health: { verb: "ping", timeout_ms: 8000 },
+  it("an answer of exactly the line limit is healthy", async () => {
+    const result = await new RealMcpProbe().call({
+      name: "large",
+      command: fakeServer({ verb: { resultBytes: LINE_LIMIT - FRAME } }),
+      health: { verb: "ping", timeout_ms: 15_000 },
       enabled: true,
     } as McpServer);
-    expect(result.outcome.kind).toBe("no-response");
-    if (result.outcome.kind === "no-response") {
-      expect(result.outcome.envHint).toMatch(/reduced environment/);
-    }
+    expect(result.outcome.kind).toBe("healthy");
+  }, 30_000);
+
+  // POSIX only: signals a server can observe, and process groups.
+  const posixIt = it.skipIf(process.platform === "win32");
+
+  posixIt("ends a server with the end of stdin and SIGTERM, which it can act on", async () => {
+    const { dir } = envDumpDir();
+    const log = path.join(dir, "log");
+    const server = path.join(dir, "server.js");
+    fs.writeFileSync(
+      server,
+      `const fs = require("fs");
+const log = (s) => fs.appendFileSync(${JSON.stringify(log)}, s + "\\n");
+process.on("SIGTERM", () => { log("sigterm"); setTimeout(() => process.exit(0), 300); });
+process.stdin.on("end", () => log("stdin-end"));
+process.stdin.on("data", (d) => {
+  if (String(d).includes('"id":1')) process.stdout.write('{"jsonrpc":"2.0","id":1,"result":{}}\\n');
+  if (String(d).includes('"id":2')) process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{}}\\n');
+});
+setInterval(() => {}, 1e6);
+`,
+      "utf8",
+    );
+    const result = await new RealMcpProbe().call({
+      name: "observer",
+      command: [process.execPath, server],
+      health: { verb: "ping", timeout_ms: 15_000 },
+      enabled: true,
+    } as McpServer);
+    expect(result.outcome).toMatchObject({ kind: "healthy" });
+    expect(fs.readFileSync(log, "utf8").trim().split("\n").sort()).toEqual([
+      "sigterm",
+      "stdin-end",
+    ]);
+  }, 30_000);
+
+  posixIt("reads the stderr that arrives just after the server exited", async () => {
+    const { dir } = envDumpDir();
+    const server = path.join(dir, "server.js");
+    fs.writeFileSync(
+      server,
+      `require("child_process").spawn("/bin/sh", ["-c", "sleep 0.1; echo late line >&2"], { detached: true, stdio: "inherit" }).unref();
+process.exit(1);
+`,
+      "utf8",
+    );
+    const result = await new RealMcpProbe().call({
+      name: "late",
+      command: [process.execPath, server],
+      health: { verb: "ping", timeout_ms: 15_000 },
+      enabled: true,
+    } as McpServer);
+    expect(result.outcome).toMatchObject({ message: "process exit 1: late line" });
+  }, 20_000);
+
+  posixIt("survives writing to a server that stopped reading", async () => {
+    // It closes stdin before it answers initialize: what the probe sends next
+    // hits a closed pipe.
+    const script = makeScript(
+      `#!/bin/sh\nread line\nexec 0<&-\necho '{"jsonrpc":"2.0","id":1,"result":{}}'\nexec sleep 600\n`,
+    );
+    const result = await new RealMcpProbe().call({
+      name: "deaf",
+      command: [script],
+      health: { verb: "ping", timeout_ms: 3000 },
+      enabled: true,
+    } as McpServer);
+    expect(result.outcome).toMatchObject({ message: "ping timed out after 3000ms" });
+  }, 15_000);
+
+  posixIt("has seen the exit of a server that closed its output and ignores SIGTERM", async () => {
+    const { dir } = envDumpDir();
+    const script = makeScript(
+      `#!/bin/sh\ntrap '' TERM\necho $$ > '${dir}/pid'\nexec 1>&- 2>&-\nsleep 600\n`,
+    );
+    await new RealMcpProbe().call({
+      name: "closed",
+      command: [script],
+      health: { verb: "ping", timeout_ms: 500 },
+      enabled: true,
+    } as McpServer);
+    // No polling: dead when the probe has returned.
+    const pid = Number(fs.readFileSync(path.join(dir, "pid"), "utf8").trim());
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+  }, 15_000);
+
+  posixIt("returns although a grandchild in its own session holds the pipes", async () => {
+    const { dir } = envDumpDir();
+    const launcher = path.join(dir, "launcher.js");
+    fs.writeFileSync(
+      launcher,
+      `const cp = require("child_process");
+const g = cp.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "inherit" });
+require("fs").writeFileSync(${JSON.stringify(path.join(dir, "grand"))}, String(g.pid));
+process.exit(1);
+`,
+      "utf8",
+    );
+    cleanups.unshift(() => {
+      process.kill(Number(fs.readFileSync(path.join(dir, "grand"), "utf8")), "SIGKILL");
+    });
+    const start = Date.now();
+    const result = await new RealMcpProbe().call({
+      name: "escaped",
+      command: [process.execPath, launcher],
+      health: { verb: "ping", timeout_ms: 15_000 },
+      enabled: true,
+    } as McpServer);
+    expect(result.outcome.kind).toBe("error");
+    expect(Date.now() - start).toBeLessThan(5000);
+  }, 20_000);
+
+  it("leaves no signal listener behind, also not after a failed start", async () => {
+    const count = () =>
+      (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => process.listenerCount(s));
+    const before = count();
+    const probe = new RealMcpProbe();
+    const call = (command: string[], timeoutMs = 300) =>
+      probe.call({
+        name: "s",
+        command,
+        health: { verb: "ping", timeout_ms: timeoutMs },
+        enabled: true,
+      } as McpServer);
+    const idle = [process.execPath, "-e", "setTimeout(() => {}, 60000)"];
+    const first = call(idle, 300);
+    const second = call(idle, 3000);
+    // One listener per signal, however many children live.
+    expect(count()).toEqual(before.map((n) => n + 1));
+    await first;
+    // Still one while the other child lives.
+    expect(count()).toEqual(before.map((n) => n + 1));
+    await second;
+    expect(count()).toEqual(before);
+    await call(["definitely-not-a-real-binary"]);
+    await call(["\0"]);
+    expect(count()).toEqual(before);
   });
 });

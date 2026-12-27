@@ -2820,6 +2820,68 @@ tools:
     }
   }, 20_000);
 
+  // One manifest with a version command on each of the four surfaces that
+  // run one. The injected probe answers later, as the production one does.
+  it("runs version commands one after the other and says on each failed line that the environment is reduced", async () => {
+    const home = makeFixture({ "router.sh": "#!/bin/sh\n" });
+    fs.writeFileSync(
+      path.join(home, "harness.yaml"),
+      `version: 1
+tools:
+  cli:
+    - name: cli-tool
+      binary: /bin/sh
+      min_version: "1.0.0"
+      version_command: [cli-version]
+  mcp:
+    - name: mcp-tool
+      command: [mcp-bin]
+      min_version: "1.0.0"
+      version_command: [mcp-version]
+  builtin:
+    known: []
+memory:
+  router:
+    command: [${path.join(home, "router.sh")}]
+    min_version: "1.0.0"
+    version_command: [router-version]
+hooks:
+  - name: hooked
+    event: Stop
+    command: some-hook
+    blocking: false
+    min_version: "1.0.0"
+    version_command: [hook-version]
+policies: []
+`,
+    );
+    const ran: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const report = await doctor({
+      configPath: path.join(home, "harness.yaml"),
+      homeOverride: home,
+      mcpProbe: new FakeProbe({ "mcp-tool": { kind: "missing-verb" } }),
+      versionProbe: async (cmd) => {
+        ran.push(cmd[0]!);
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight -= 1;
+        return null;
+      },
+      pathEnv: "",
+      claudeMcpExec: NO_CLAUDE_CLI,
+      npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+    });
+    expect(ran).toEqual(["cli-version", "mcp-version", "router-version", "hook-version"]);
+    expect(most).toBe(1);
+    const sentence = "the version probe runs with a reduced environment";
+    expect(report.tools.cli[0]?.message).toContain(sentence);
+    expect(report.tools.mcpVersions[0]?.message).toContain(sentence);
+    expect(report.memory.routerVersion?.message).toContain(sentence);
+    expect(report.hooks[0]?.version?.message).toContain(sentence);
+  });
+
   it("renders the probe-environment hint under a failed MCP line, and under a clean-exit no-response line", async () => {
     const home = makeFixture({
       "harness.yaml": `version: 1
@@ -2845,8 +2907,8 @@ tools:
         latencyMs: 30,
         message: "process exit 1: Error: MISSING_OAUTH is not set",
         envHint:
-          "likely cause: this probe passes a reduced environment and does not pass " +
-          "`MISSING_OAUTH`, which the server's output names; declare it under this server's `env:`",
+          "possible cause: this probe passes a reduced environment and does not pass " +
+          "`MISSING_OAUTH`, named in the server's output",
       },
       "clean-exit": {
         kind: "no-response",
@@ -2871,7 +2933,7 @@ tools:
       "✗ needs-token  FAILED: process exit 1: Error: MISSING_OAUTH is not set",
     );
     expect(text).toMatch(
-      /FAILED: process exit 1: Error: MISSING_OAUTH is not set\n\s+likely cause: this probe passes a reduced environment and does not pass `MISSING_OAUTH`/,
+      /FAILED: process exit 1: Error: MISSING_OAUTH is not set\n\s+possible cause: this probe passes a reduced environment and does not pass `MISSING_OAUTH`/,
     );
     expect(text).toMatch(
       /✗ clean-exit  no JSON-RPC response \(process exited cleanly during initialize\)\n\s+the probe passes a reduced environment/,

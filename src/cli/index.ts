@@ -1,76 +1,44 @@
-import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import { Command } from "commander";
+import { startProbeChild, within, type ProbeChild } from "../probes/probe-child.js";
 import { buildProbeEnv } from "../probes/probe-env.js";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
 import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
-// Production version probe for `harness doctor`: one synchronous version
-// command with a 5s limit. Tests inject their own probe; the CLI
-// entrypoint wires this default.
+// Production version probe for `harness doctor`: one version command with a
+// 5s limit and at most 64 KiB of output; `null` when it fails. Tests inject
+// their own probe; the CLI entrypoint wires this default.
 //
 // The child gets the projected probe environment (`src/probes/probe-env.ts`),
 // the same projection the MCP health probe uses; a version command has no
-// declared `env:` behind it, so it sees the allowlist projection only.
-//
-// stdout goes to a temporary file, not a pipe: a version command is often a
-// launcher (`npx`, `uvx`) whose grandchildren inherit an open pipe and keep
-// it alive, and a pipe-backed `spawnSync` returns only when the grandchild
-// exits, not at the timeout. A regular file holds no pipe, so `spawnSync`
-// returns at the limit even when a grandchild ignores the kill. The pid is
-// guarded because a failed spawn reports no usable pid, and `process.kill`
-// of 0 or -1 would signal harness's own group or every process of the user.
-//
-// On POSIX the command runs detached (its own process group) and the whole
-// group is SIGKILLed after the call (also after a success) because a
-// launcher can leave a background grandchild running once the command itself
-// printed its version and exited, and `spawnSync` reaps only the direct
-// child. `killSignal: "SIGKILL"` with no grace: a version command has
-// nothing to save. win32 has no process groups, so no detach and no group
-// kill there; a failed spawn answers at once on both platforms.
+// declared `env:` behind it, so it sees the allowlist projection only. Its
+// process group, what happens when harness is signalled, and the teardown are
+// the shared helper's (`src/probes/probe-child.ts`): the group is SIGKILLed
+// at once, also after a success, because a launcher (`npx`, `uvx`) can leave
+// a grandchild running once the command itself printed its version.
 
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
+const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
 
-export function defaultVersionProbe(cmd: readonly string[]): string | null {
-  if (cmd.length === 0) return null;
-  const { env } = buildProbeEnv();
-  const posix = process.platform !== "win32";
-  let dir: string | undefined;
-  let out: number | undefined;
+export async function defaultVersionProbe(cmd: readonly string[]): Promise<string | null> {
+  const [exe, ...args] = cmd;
+  if (exe === undefined) return null;
+  let child: ProbeChild;
   try {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-version-probe-"));
-    const outPath = path.join(dir, "out");
-    out = fs.openSync(outPath, "w");
-    const result = spawnSync(cmd[0]!, cmd.slice(1), {
-      stdio: ["ignore", out, "ignore"],
-      env,
-      timeout: VERSION_PROBE_TIMEOUT_MS,
-      killSignal: "SIGKILL",
-      ...(posix ? { detached: true } : {}),
+    child = startProbeChild({
+      exe,
+      args,
+      env: buildProbeEnv().env,
+      kind: "command",
+      stdoutLimit: VERSION_PROBE_OUTPUT_BYTES,
     });
-    if (posix && result.pid !== undefined && result.pid > 1) {
-      try {
-        process.kill(-result.pid, "SIGKILL");
-      } catch {
-        /* the group is already empty (ESRCH) */
-      }
-    }
-    if (result.status !== 0 || result.error) return null;
-    return fs.readFileSync(outPath, "utf8").trim() || null;
   } catch {
     return null;
-  } finally {
-    if (out !== undefined) {
-      try {
-        fs.closeSync(out);
-      } catch {
-        /* already closed */
-      }
-    }
-    if (dir !== undefined) fs.rmSync(dir, { recursive: true, force: true });
   }
+  const exit = await within(VERSION_PROBE_TIMEOUT_MS, child.exited);
+  await child.end();
+  if (exit?.kind !== "exit" || exit.code !== 0) return null;
+  // Empty once the output went over the limit, so that fails too.
+  return child.stdoutText().trim() || null;
 }
 import { EX_USAGE, HarnessExitError } from "./exit-codes.js";
 import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../io/display-text.js";

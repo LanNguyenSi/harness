@@ -4,6 +4,10 @@ import * as path from "node:path";
 import { parseProbedVersion, compareVersionFloor } from "../io/version-compare.js";
 import { isValidProjectName } from "../io/project-name.js";
 import type { Manifest } from "../schema/index.js";
+import { VERSION_PROBE_REDUCED_ENV } from "./probe-env.js";
+
+/** Runs one version command: its stdout, or `null` when the probe failed. */
+export type VersionProbe = (cmd: readonly string[]) => string | null | Promise<string | null>;
 
 export interface StaleMemory {
   path: string;
@@ -159,7 +163,14 @@ function findMarkdownFiles(root: string): string[] {
   return out;
 }
 
-export function inspectMemory(manifest: Manifest, opts: MemoryOptions = {}): MemoryReport {
+/** What `inspectMemory` finds before any version command has run. */
+interface MemorySurvey {
+  report: Omit<MemoryReport, "routerVersion">;
+  /** Set when the router's `min_version` calls for a version command. */
+  versionCheck?: { command: readonly string[]; minVersion: string };
+}
+
+function surveyMemory(manifest: Manifest, opts: Omit<MemoryOptions, "versionProbe">): MemorySurvey {
   const home = opts.homeDir ?? os.homedir();
   const now = opts.now ?? new Date();
   const stalenessDays = manifest.memory.retention.staleness_days;
@@ -244,52 +255,23 @@ export function inspectMemory(manifest: Manifest, opts: MemoryOptions = {}): Mem
   // Optional min_version probe for memory.router. Mirrors the
   // `tools.mcp[]` version-check contract: skipped when no min_version
   // declared, when router is disabled, or when the executable isn't
-  // located. Outdated emits `warn`, not `error` (the router still
-  // runs; the warning is informational).
-  let routerVersion: RouterVersionReport | undefined;
+  // located.
+  let versionCheck: MemorySurvey["versionCheck"];
   if (
     manifest.memory.router &&
     manifest.memory.router.enabled !== false &&
     manifest.memory.router.min_version &&
     routerExecutable?.exists
   ) {
-    const probe = opts.versionProbe ?? (() => null);
-    const minVersion = manifest.memory.router.min_version;
     const cmd = manifest.memory.router.command;
-    const versionCmd = manifest.memory.router.version_command ?? [
-      routerExecutable.path,
-      ...cmd.slice(1),
-      "--version",
-    ];
-    const stdout = probe(versionCmd);
-    if (stdout === null) {
-      routerVersion = {
-        status: "warn",
-        message: `version probe failed for ${versionCmd.join(" ")}`,
-      };
-    } else {
-      // parseProbedVersion + compareVersionFloor (task db44ab46, extending
-      // the hooks[] prerelease rule to memory.router): a release candidate
-      // of the router binary must not satisfy an equal-numeric min_version
-      // floor. See docs/decisions/2026-09-08-preflight-floors.md.
-      const parsed = parseProbedVersion(stdout);
-      if (!parsed) {
-        routerVersion = {
-          status: "warn",
-          message: `could not parse a version from "${stdout.trim()}"`,
-        };
-      } else {
-        const { version: actual, isPrerelease, token } = parsed;
-        const cmp = compareVersionFloor(actual, isPrerelease, minVersion);
-        routerVersion =
-          cmp < 0
-            ? {
-                status: "warn",
-                message: `outdated: installed v${token} < required ${minVersion}`,
-              }
-            : { status: "ok", message: `v${token} ≥ ${minVersion}` };
-      }
-    }
+    versionCheck = {
+      minVersion: manifest.memory.router.min_version,
+      command: manifest.memory.router.version_command ?? [
+        routerExecutable.path,
+        ...cmd.slice(1),
+        "--version",
+      ],
+    };
   }
 
   const staleMemories: StaleMemory[] = [];
@@ -314,10 +296,57 @@ export function inspectMemory(manifest: Manifest, opts: MemoryOptions = {}): Mem
   staleMemories.sort((a, b) => a.lastTouched.getTime() - b.lastTouched.getTime());
 
   return {
-    directories,
-    projectRejected,
-    routerExecutable,
-    ...(routerVersion ? { routerVersion } : {}),
-    staleMemories,
+    report: { directories, projectRejected, routerExecutable, staleMemories },
+    ...(versionCheck ? { versionCheck } : {}),
+  };
+}
+
+/** Outdated emits `warn`, not `error`: the router still runs. */
+function judgeRouterVersion(
+  command: readonly string[],
+  minVersion: string,
+  stdout: string | null,
+): RouterVersionReport {
+  if (stdout === null) {
+    return {
+      status: "warn",
+      message: `version probe failed for ${command.join(" ")}; ${VERSION_PROBE_REDUCED_ENV}`,
+    };
+  }
+  // parseProbedVersion + compareVersionFloor (task db44ab46, extending
+  // the hooks[] prerelease rule to memory.router): a release candidate
+  // of the router binary must not satisfy an equal-numeric min_version
+  // floor. See docs/decisions/2026-09-08-preflight-floors.md.
+  const parsed = parseProbedVersion(stdout);
+  if (!parsed) {
+    return { status: "warn", message: `could not parse a version from "${stdout.trim()}"` };
+  }
+  const { version: actual, isPrerelease, token } = parsed;
+  return compareVersionFloor(actual, isPrerelease, minVersion) < 0
+    ? { status: "warn", message: `outdated: installed v${token} < required ${minVersion}` }
+    : { status: "ok", message: `v${token} ≥ ${minVersion}` };
+}
+
+export function inspectMemory(manifest: Manifest, opts: MemoryOptions = {}): MemoryReport {
+  const { report, versionCheck } = surveyMemory(manifest, opts);
+  if (!versionCheck) return report;
+  const stdout = opts.versionProbe?.(versionCheck.command) ?? null;
+  return {
+    ...report,
+    routerVersion: judgeRouterVersion(versionCheck.command, versionCheck.minVersion, stdout),
+  };
+}
+
+/** `inspectMemory` for a version probe that may answer later, as doctor's does. */
+export async function inspectMemoryAsync(
+  manifest: Manifest,
+  opts: Omit<MemoryOptions, "versionProbe"> & { versionProbe?: VersionProbe } = {},
+): Promise<MemoryReport> {
+  const { report, versionCheck } = surveyMemory(manifest, opts);
+  if (!versionCheck) return report;
+  const stdout = (await opts.versionProbe?.(versionCheck.command)) ?? null;
+  return {
+    ...report,
+    routerVersion: judgeRouterVersion(versionCheck.command, versionCheck.minVersion, stdout),
   };
 }

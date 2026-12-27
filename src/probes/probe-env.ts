@@ -1,5 +1,5 @@
 // The probe environment: ONE function builds the
-// environment every `harness doctor` child gets, so the projection is a
+// environment every `harness doctor` probe child gets, so the projection is a
 // single enforcement point instead of a convention each spawn site has to
 // remember. Both probe kinds go through it: the MCP health probe
 // (`RealMcpProbe` in `src/probes/mcp.ts`) and the version probe
@@ -17,16 +17,19 @@
 // enabled MCP server and every declared version command, and an operator's
 // shell carries credentials (`*_TOKEN`, `*_KEY`, provider SDK variables) the
 // probe has no business handing to a server binary that is only being asked
-// to answer a health verb. The list is what a server needs to START and
-// nothing that carries a secret by convention. `NODE_TLS_REJECT_UNAUTHORIZED`
-// is deliberately NOT on the list: a manifest must not be able to make a
-// probed server skip TLS verification through whatever the operator's shell
-// happens to export.
+// to answer a health verb. The list is what a server needs to START.
 //
-// A server that genuinely needs a withheld variable declares it under its own
-// `env:` in the manifest: that declaration is passed through verbatim, so the
-// probe sees the runtime the operator gets. `withheldVariableHint` turns a
-// failed probe whose stderr names a withheld variable into a line that names
+// The list is chosen by name; values are not looked at. A proxy URL or
+// `npm_config_registry` reaches the child unchanged, with a user and password
+// in it if it holds one. `UV_INDEX_URL` is not on the list.
+//
+// `NODE_TLS_REJECT_UNAUTHORIZED` is not on the list either: a value exported
+// in the operator's shell does not reach the child unless the manifest
+// declares it.
+//
+// A server that needs a withheld variable declares it under its own `env:` in
+// the manifest, which is passed through verbatim. `withheldVariableHint` turns
+// a failed probe whose output names a withheld variable into a line that names
 // the variable and points at that escape hatch.
 
 /**
@@ -112,7 +115,6 @@ export const PROBE_ENV_ALLOWLIST: readonly string[] = [
   "UV_PYTHON_DOWNLOADS",
   "UV_TOOL_DIR",
   "UV_NATIVE_TLS",
-  "UV_INDEX_URL",
   "VIRTUAL_ENV",
   // Docker socket / context locators.
   "DOCKER_HOST",
@@ -139,6 +141,11 @@ export const PROBE_ENV_ALLOWLIST: readonly string[] = [
   "HOMEPATH",
   "USERNAME",
   "PUBLIC",
+  "SystemDrive",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "OS",
+  "ProgramW6432",
 ];
 
 const LC_PREFIX = "LC_";
@@ -220,39 +227,55 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Names the shell keeps for itself: in an output they are not a missing setting. */
+const SHELL_BOOKKEEPING_NAMES: ReadonlySet<string> = new Set(["_", "PWD", "OLDPWD", "SHLVL"]);
+
+const MAX_NAMED = 3;
+
 /**
- * One sentence for a FAILED probe line. When the child's stderr names a
- * variable the probe withheld, the line names that variable (NAME ONLY,
- * never its value) and says to declare it under the server's `env:`;
- * otherwise it says once that the probe passes a reduced environment.
- * Only called for a failure; a healthy probe says nothing.
- *
- * Longest withheld name wins, so stderr mentioning `API_TOKEN` is reported
- * as `API_TOKEN`, not as a shorter withheld name contained in it.
+ * One sentence for a FAILED probe line. When the server's output names
+ * variables the probe withheld, the line names them (NAMES ONLY, never a
+ * value), at most three, those of the last line first, and says to declare
+ * them under the server's `env:`; otherwise it says once that the probe passes
+ * a reduced environment. Only called for a failure; a healthy probe says
+ * nothing.
  */
 export function withheldVariableHint(
-  stderrText: string,
+  outputText: string,
   withheldNames: readonly string[],
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const trimmed = stderrText.trim();
-  if (trimmed.length === 0) {
-    return REDUCED_ENVIRONMENT_HINT;
+  const flags = platform === "win32" ? "i" : "";
+  const patterns = withheldNames
+    .filter((name) => !SHELL_BOOKKEEPING_NAMES.has(name))
+    .map((name) => ({
+      name,
+      re: new RegExp(`(^|[^A-Za-z0-9_])${escapeRegExp(name)}([^A-Za-z0-9_]|$)`, flags),
+    }))
+    .filter((p) => p.re.test(outputText));
+  const named = new Set<string>();
+  for (const line of outputText.split("\n").reverse()) {
+    for (const { name, re } of patterns) if (re.test(line)) named.add(name);
   }
-  const candidates = [...new Set(withheldNames)].sort((a, b) => b.length - a.length);
-  for (const name of candidates) {
-    const flags = platform === "win32" ? "i" : "";
-    const re = new RegExp(`(^|[^A-Za-z0-9_])${escapeRegExp(name)}([^A-Za-z0-9_]|$)`, flags);
-    if (re.test(trimmed)) {
-      return (
-        `likely cause: this probe passes a reduced environment and does not pass ` +
-        `\`${name}\`, which the server's output names; declare it under this server's \`env:\``
-      );
-    }
-  }
-  return REDUCED_ENVIRONMENT_HINT;
+  if (named.size === 0) return REDUCED_ENVIRONMENT_HINT;
+  const list = [...named]
+    .slice(0, MAX_NAMED)
+    .map((name) => `\`${name}\``)
+    .join(", ");
+  return (
+    `possible cause: this probe passes a reduced environment and does not pass ${list}, ` +
+    "named in the server's output; declare what the server needs under this server's `env:`"
+  );
 }
 
 export const REDUCED_ENVIRONMENT_HINT =
   "the probe passes a reduced environment (a fixed allowlist of variable names, " +
   "plus a declared `env:` for an MCP server); a variable the server needs may be missing";
+
+/**
+ * The sentence a failed version-command line says (`tools.cli[]`,
+ * `tools.mcp[]`, `hooks[]`, `memory.router`). A version command has no
+ * declared `env:` behind it, so its child sees the allowlist projection only.
+ */
+export const VERSION_PROBE_REDUCED_ENV =
+  "the version probe runs with a reduced environment (a fixed allowlist of variable names)";

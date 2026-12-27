@@ -58,12 +58,12 @@ describe("probeEnvAllows (name comparison)", () => {
 describe("buildProbeEnv (projection + precedence)", () => {
   it("on win32 a declared name replaces the other spelling instead of adding one", () => {
     const { env } = buildProbeEnv(
-      { path: "/declared" },
+      { Path: "/declared" },
       { parentEnv: { PATH: "/parent", HOME: "/h" }, platform: "win32" },
     );
     const spellings = Object.keys(env).filter((k) => k.toLowerCase() === "path");
-    expect(spellings).toEqual(["path"]);
-    expect(env["path"]).toBe("/declared");
+    expect(spellings).toEqual(["Path"]);
+    expect(env["Path"]).toBe("/declared");
     expect(env["HOME"]).toBe("/h");
   });
 
@@ -111,15 +111,18 @@ describe("buildProbeEnv (projection + precedence)", () => {
       "NVM_DIR", "VOLTA_HOME", "FNM_DIR", "ASDF_DIR", "PNPM_HOME",
       "COREPACK_HOME", "COREPACK_ROOT",
       "npm_config_cache", "npm_config_prefix", "npm_config_userconfig", "npm_config_registry",
-      "UV_CACHE_DIR", "UV_TOOL_DIR", "UV_NATIVE_TLS", "UV_INDEX_URL", "VIRTUAL_ENV",
+      "UV_CACHE_DIR", "UV_TOOL_DIR", "UV_NATIVE_TLS", "VIRTUAL_ENV",
       "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_CONTEXT",
       "SystemRoot", "ComSpec", "PathExt", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "USERNAME",
+      "SystemDrive", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "ProgramW6432",
     ]) {
       expect(PROBE_ENV_ALLOWLIST, `expected ${name} on the list`).toContain(name);
     }
     expect(PROBE_ENV_ALLOWLIST).not.toContain("NODE_TLS_REJECT_UNAUTHORIZED");
     // Credential-shaped names the doctor probe has no reason to forward.
-    for (const absent of ["API_TOKEN", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "ANTHROPIC_API_KEY"]) {
+    for (const absent of [
+      "API_TOKEN", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "UV_INDEX_URL",
+    ]) {
       expect(PROBE_ENV_ALLOWLIST, `expected ${absent} NOT on the list`).not.toContain(absent);
     }
     // Names nobody asked for: desktop/session hints, node REPL/deprecation
@@ -134,59 +137,90 @@ describe("buildProbeEnv (projection + precedence)", () => {
 });
 
 describe("withheldVariableHint", () => {
-  it.each([
+  const cases: Array<{
+    it: string;
+    output: string;
+    withheld: string[];
+    platform?: NodeJS.Platform;
+    /** The names the line carries, in its order; empty: the plain sentence. */
+    named: string[];
+  }> = [
     {
-      it: "names the withheld variable the stderr mentions",
-      stderr: "fatal: OAUTH_REFRESH_TOKEN is required",
+      it: "names the withheld variable the output mentions",
+      output: "fatal: OAUTH_REFRESH_TOKEN is required",
       withheld: ["OAUTH_REFRESH_TOKEN"],
-      expectNamed: true,
+      named: ["OAUTH_REFRESH_TOKEN"],
     },
     {
-      it: "prefers the longest matching withheld name",
-      stderr: "fatal: OAUTH_REFRESH_TOKEN is required",
-      withheld: ["TOKEN", "OAUTH_REFRESH_TOKEN"],
-      expectNamed: true,
-      named: "OAUTH_REFRESH_TOKEN",
-    },
-    {
-      it: "reports the longest withheld name when a shorter one is also a standalone word",
-      stderr: "fatal: TOKEN and OAUTH_REFRESH_TOKEN are both required",
-      withheld: ["TOKEN", "OAUTH_REFRESH_TOKEN"],
-      expectNamed: true,
-      named: "OAUTH_REFRESH_TOKEN",
+      it: "a shorter name inside a longer one is not named (right and left boundary)",
+      output: "fatal: OAUTH_REFRESH_TOKEN is required",
+      withheld: ["TOKEN", "OAUTH_REFRESH", "OAUTH_REFRESH_TOKEN"],
+      named: ["OAUTH_REFRESH_TOKEN"],
     },
     {
       it: "does not match inside a longer word",
-      stderr: "fatal: MY_API_TOKENISH is required",
+      output: "fatal: MY_API_TOKENISH is required",
       withheld: ["API_TOKEN"],
-      expectNamed: false,
+      named: [],
+    },
+    {
+      it: "does not match at the end of a longer name",
+      output: "fatal: MY_API_TOKEN is required",
+      withheld: ["API_TOKEN"],
+      named: [],
+    },
+    {
+      it: "names every mentioned variable, those of the last line first",
+      output: "FIRST_ONE ignored\nSECOND_ONE is not set, nor THIRD_ONE\n",
+      withheld: ["FIRST_ONE", "THIRD_ONE", "SECOND_ONE"],
+      named: ["THIRD_ONE", "SECOND_ONE", "FIRST_ONE"],
+    },
+    {
+      it: "names at most three",
+      output: "A_ONE\nB_TWO\nC_THREE\nD_FOUR",
+      withheld: ["A_ONE", "B_TWO", "C_THREE", "D_FOUR"],
+      named: ["D_FOUR", "C_THREE", "B_TWO"],
+    },
+    {
+      it: "skips the shell's bookkeeping names",
+      output: "at Object._ PWD OLDPWD SHLVL MY_TOKEN",
+      withheld: ["_", "PWD", "OLDPWD", "SHLVL", "MY_TOKEN"],
+      named: ["MY_TOKEN"],
     },
     {
       it: "says only the reduced-environment sentence when nothing matches",
-      stderr: "connection refused",
+      output: "connection refused",
       withheld: ["API_TOKEN"],
-      expectNamed: false,
+      named: [],
     },
     {
-      it: "says only the reduced-environment sentence on empty stderr",
-      stderr: "   ",
+      it: "says only the reduced-environment sentence on empty output",
+      output: "   ",
       withheld: ["API_TOKEN"],
-      expectNamed: false,
+      named: [],
     },
     {
       it: "win32 matches the name without case",
-      stderr: "fatal: oauth_refresh_token is required",
+      output: "fatal: oauth_refresh_token is required",
       withheld: ["OAUTH_REFRESH_TOKEN"],
-      platform: "win32" as const,
-      expectNamed: true,
+      platform: "win32",
+      named: ["OAUTH_REFRESH_TOKEN"],
     },
-  ])("$it", (c) => {
-    const hint = withheldVariableHint(c.stderr, c.withheld, c.platform ?? "linux");
-    if (c.expectNamed) {
-      expect(hint).toContain(c.named ?? "OAUTH_REFRESH_TOKEN");
-      expect(hint).toMatch(/`env:/);
+    {
+      it: "POSIX matches the name with its case",
+      output: "fatal: oauth_refresh_token is required",
+      withheld: ["OAUTH_REFRESH_TOKEN"],
+      named: [],
+    },
+  ];
+
+  it.each(cases)("$it", (c) => {
+    const hint = withheldVariableHint(c.output, c.withheld, c.platform ?? "linux");
+    if (c.named.length === 0) {
+      expect(hint).toMatch(/^the probe passes a reduced environment/);
     } else {
-      expect(hint).toMatch(/reduced environment/);
+      expect(hint).toMatch(/^possible cause: .*`env:`$/);
+      expect([...hint.matchAll(/`([^`]+)`/g)].map((m) => m[1])).toEqual([...c.named, "env:"]);
     }
   });
 });
