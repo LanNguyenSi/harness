@@ -298,7 +298,13 @@ import * as path from "node:path";
 // category as the reseed.ts, toolchain-parity and tooling-bump raises above;
 // the escape is the point of the change and deduping the cluster is a repo-wide
 // refactor out of this task's scope.
-const MAX_CLONES = 33;
+// Raised to 34 for the jscpd 5.4.3 -> 5.4.4 tooling bump (Renovate PR #842),
+// with no source change: on unchanged master 5.4.3 reports 33 clones and 5.4.4
+// reports 34. Verified by diffing both `duplicates[]` sets: nine pairs only
+// moved their boundaries, and one pair is new, the two loops in
+// `cli/register-setup-group.ts` that print the asset drift lines, which were
+// there before and now reach the 8-line cut.
+const MAX_CLONES = 34;
 
 // Sets process.exitCode instead of calling process.exit so the caller's
 // finally-cleanup runs on every path (process.exit skips stack unwinding).

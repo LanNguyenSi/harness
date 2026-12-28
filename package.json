@@ -60,12 +60,12 @@
   },
   "devDependencies": {
     "@types/diff": "^7.0.2",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/proper-lockfile": "^4.1.4",
     "@vitest/coverage-v8": "^4.1.12",
-    "dependency-cruiser": "18.9.0",
-    "jscpd": "5.4.3",
-    "tsx": "^4.23.15",
+    "dependency-cruiser": "18.9.1",
+    "jscpd": "5.4.4",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   },
