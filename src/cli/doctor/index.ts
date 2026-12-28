@@ -10,7 +10,9 @@ import {
 import { VERSION_PROBE_REDUCED_ENV } from "../../probes/probe-env.js";
 import {
   programNotFoundMessage,
+  programUnstartableMessage,
   VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
   type VersionProbe,
 } from "../../probes/version-probe.js";
 import {
@@ -84,8 +86,9 @@ export interface DoctorOptions extends LoaderOptions {
   /**
    * Runs a version command; may answer with the value or a promise of it.
    * `VERSION_PROBE_PROGRAM_NOT_FOUND` is the answer of a command whose
-   * program is not there: the line then says it is not found and names no
-   * environment (`src/probes/version-probe.ts`).
+   * program is not there, `VERSION_PROBE_PROGRAM_UNSTARTABLE` the answer of
+   * one whose program exists but whose interpreter is not: both lines name
+   * no environment (`src/probes/version-probe.ts`).
    */
   versionProbe?: VersionProbe;
   now?: Date;
@@ -242,6 +245,10 @@ async function checkCli(
       out.push({ name: cli.name, status: "warn", message: programNotFoundMessage(versionCmd) });
       continue;
     }
+    if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+      out.push({ name: cli.name, status: "warn", message: programUnstartableMessage(versionCmd) });
+      continue;
+    }
     if (stdout === null) {
       out.push({
         name: cli.name,
@@ -322,6 +329,10 @@ async function checkMcpVersions(
     const stdout = await versionProbe(versionCmd);
     if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
       out.push({ name: mcp.name, status: "warn", message: programNotFoundMessage(versionCmd) });
+      continue;
+    }
+    if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+      out.push({ name: mcp.name, status: "warn", message: programUnstartableMessage(versionCmd) });
       continue;
     }
     if (stdout === null) {
@@ -482,6 +493,14 @@ async function checkHookVersion(
       kind: "probe_failed",
       actualVersion: null,
       message: programNotFoundMessage(hook.version_command),
+    };
+  }
+  if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+    return {
+      status: "warn",
+      kind: "probe_failed",
+      actualVersion: null,
+      message: programUnstartableMessage(hook.version_command),
     };
   }
   if (stdout === null) {

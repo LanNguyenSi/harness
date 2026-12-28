@@ -1,15 +1,23 @@
 import { Command } from "commander";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { startProbeChild, within, type ProbeChild } from "../probes/probe-child.js";
 import { buildProbeEnv } from "../probes/probe-env.js";
-import { VERSION_PROBE_PROGRAM_NOT_FOUND, type VersionProbeResult } from "../probes/version-probe.js";
+import {
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+  type VersionProbeResult,
+} from "../probes/version-probe.js";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
 import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
 // Production version probe for `harness doctor`: one version command with a
 // 5s limit and at most 64 KiB of output;
-// `VERSION_PROBE_PROGRAM_NOT_FOUND` when the command's program is not there
-// and `null` for every other failure (`src/probes/version-probe.ts`). Tests
-// inject their own probe; the CLI entrypoint wires this default.
+// `VERSION_PROBE_PROGRAM_NOT_FOUND` when the command's program is not there,
+// `VERSION_PROBE_PROGRAM_UNSTARTABLE` when it is there but its shebang
+// interpreter is not, and `null` for every other failure
+// (`src/probes/version-probe.ts`). Tests inject their own probe; the CLI
+// entrypoint wires this default.
 //
 // The child gets the projected probe environment (`src/probes/probe-env.ts`),
 // the same projection the MCP health probe uses; a version command has no
@@ -22,15 +30,48 @@ import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
 
+/**
+ * Would `spawn` resolve `exe` for a child with `env`? As the OS does: a name
+ * containing a directory separator must itself be an executable file;
+ * otherwise every entry of the PATH the child got is searched for an
+ * executable file of that name (on win32, with each PATHEXT extension tried
+ * too). This is the lookup that tells a spawn-time ENOENT between the two
+ * causes it has: no program of that name exists, versus an existing script
+ * whose shebang interpreter does not exist.
+ */
+function spawnResolvesToProgram(exe: string, env: NodeJS.ProcessEnv): boolean {
+  const usable = (p: string): boolean => {
+    try {
+      return fs.statSync(p).isFile() && fs.accessSync(p, fs.constants.X_OK) === undefined;
+    } catch {
+      return false;
+    }
+  };
+  const candidates = (base: string): string[] => {
+    if (process.platform !== "win32" || path.extname(base) !== "") return [base];
+    const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "");
+    return [base, ...exts.map((ext) => base + ext.toLowerCase())];
+  };
+  if (exe.includes("/") || exe.includes("\\") || /^[a-zA-Z]:/.test(exe)) {
+    return candidates(exe).some(usable);
+  }
+  for (const dir of (env.PATH ?? "").split(path.delimiter)) {
+    if (!dir) continue;
+    if (candidates(path.join(dir, exe)).some(usable)) return true;
+  }
+  return false;
+}
+
 export async function defaultVersionProbe(cmd: readonly string[]): Promise<VersionProbeResult> {
   const [exe, ...args] = cmd;
   if (exe === undefined) return null;
+  const env = buildProbeEnv().env;
   let child: ProbeChild;
   try {
     child = startProbeChild({
       exe,
       args,
-      env: buildProbeEnv().env,
+      env,
       kind: "command",
       stdoutLimit: VERSION_PROBE_OUTPUT_BYTES,
     });
@@ -39,13 +80,20 @@ export async function defaultVersionProbe(cmd: readonly string[]): Promise<Versi
   }
   const exit = await within(VERSION_PROBE_TIMEOUT_MS, child.exited);
   await child.end();
-  // `spawn` refused to start the program (ENOENT: nothing of that name
-  // exists) — a missing install, told apart from every other failure, which
-  // stays `null`. `spawn` reports it as an error event with no pid, never as
-  // an exit; a command that reaches a shell and fails there exits 127 and
-  // stays `null`.
+  // `spawn` refused to start the program (ENOENT). Two causes answer here,
+  // told apart by a lookup after the fact: no program of that name exists
+  // (`spawn` reported it as an error event with no pid, never as an exit) —
+  // a missing install, `VERSION_PROBE_PROGRAM_NOT_FOUND` — or an existing
+  // script whose shebang interpreter is missing, `VERSION_PROBE_PROGRAM_
+  // UNSTARTABLE`: the program is there, so this is not "not found", and the
+  // interpreter, not the environment, is the finding. Every other failure
+  // stays `null`; a command that reaches a shell and fails there exits 127
+  // and stays `null`.
   if (exit?.kind === "spawn-error") {
-    return exit.error.code === "ENOENT" ? VERSION_PROBE_PROGRAM_NOT_FOUND : null;
+    if (exit.error.code !== "ENOENT") return null;
+    return spawnResolvesToProgram(exe, env)
+      ? VERSION_PROBE_PROGRAM_UNSTARTABLE
+      : VERSION_PROBE_PROGRAM_NOT_FOUND;
   }
   if (exit?.kind !== "exit" || exit.code !== 0) return null;
   // Empty once the output went over the limit, so that fails too.

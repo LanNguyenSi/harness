@@ -39,9 +39,11 @@ import type { CustomSelection } from "./composer.js";
  * `renovate.json` read this file); nothing in the wizard resolves a range.
  *
  * `minVersion` is the floor the manifest declares for the same binary (the
- * `min_version` `harness doctor` enforces), so operators see what a feature
- * depends on. `version` must never be below it; a test over
- * `PROFILE_DEPENDENCIES` pins that.
+ * `min_version` `harness doctor` enforces). Nothing renders it: the wizard
+ * installs `version` and never asks about the floor; it is here so a test
+ * can keep the pin and the floor of FULL_TEMPLATE (and `minVersion` itself,
+ * where a floor exists) in one place. `version` must never be below it; a
+ * test over `PROFILE_DEPENDENCIES` pins that.
  */
 export interface ProfileDependency {
   binary: string;
@@ -50,7 +52,7 @@ export interface ProfileDependency {
   version: string;
   /** Short label rendered in the wizard's dependency table. */
   description: string;
-  /** Optional floor of the manifest's `min_version`, displayed as `pkg@x.y.z`. */
+  /** The manifest's `min_version` floor for this binary, where it declares one. Not rendered. */
   minVersion?: string;
 }
 
@@ -81,13 +83,21 @@ export const PROFILE_DEPENDENCIES: Record<Exclude<ProfileChoice, "custom">, Prof
       binary: "agent-tasks-mcp-bridge",
       npmPackage: "@agent-tasks/mcp-bridge",
       description: "agent-tasks MCP bridge",
+      // Not below the FULL_TEMPLATE tools.mcp[agent-tasks] min_version
+      // floor (the `--version` short-circuit harness doctor expects landed
+      // in 0.6.0).
       version: "0.12.0",
+      minVersion: "0.6.0",
     },
     {
       binary: "grounding-mcp",
       npmPackage: "@lannguyensi/grounding-mcp",
       description: "grounding-mcp MCP server",
+      // Not below the FULL_TEMPLATE tools.mcp[grounding-mcp] min_version
+      // floor (the `--version` short-circuit harness doctor expects landed
+      // in 0.2.0).
       version: "0.15.1",
+      minVersion: "0.2.0",
     },
   ],
   // Full inherits everything from Solo + Team and adds no extra

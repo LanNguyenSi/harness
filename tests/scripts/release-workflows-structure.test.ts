@@ -296,37 +296,71 @@ describe("publish-npm.yml", () => {
   // ran, after the CI gate already passed. 11.5.1 is the oldest npm with npm
   // Trusted Publishing (OIDC); node 22 bundles npm 10, hence the upgrade.
   describe("the npm the publish job installs", () => {
-    const globalInstalls = (): Array<{ job: string; step: string; line: string }> => {
-      const out: Array<{ job: string; step: string; line: string }> = [];
+    // Parse a shell line the way the check needs to: split into tokens,
+    // find `npm` and its install/i/add subcommand, treat the install as
+    // global when `-g` or `--global` appears ANYWHERE after it (also
+    // behind another flag), and collect every non-flag argument after the
+    // subcommand as an installed spec (an install may name several
+    // packages; each one must be exact).
+    function globalNpmInstalls(run: string): Array<{ line: string; specs: string[] }> {
+      const out: Array<{ line: string; specs: string[] }> = [];
+      for (const raw of run.split("\n")) {
+        const line = raw.trim();
+        const tokens = line.split(/\s+/);
+        const at = tokens.indexOf("npm");
+        if (at === -1) continue;
+        const sub = tokens[at + 1] ?? "";
+        if (sub !== "install" && sub !== "i" && sub !== "add") continue;
+        const rest = tokens.slice(at + 2);
+        if (!rest.some((t) => t === "-g" || t === "--global")) continue;
+        out.push({ line, specs: rest.filter((t) => !t.startsWith("-")) });
+      }
+      return out;
+    }
+
+    it.each([
+      { it: "a flag after the spec", line: "npm install -g pkg@1.2.3 --no-audit", specs: ["pkg@1.2.3"] },
+      {
+        it: "a SECOND package, so the exactness check sees all of them",
+        line: "npm install -g pkg@1.2.3 other@^2.0.0",
+        specs: ["pkg@1.2.3", "other@^2.0.0"],
+      },
+      { it: "`--global` instead of `-g`", line: "npm i --global pkg@1.2.3", specs: ["pkg@1.2.3"] },
+      {
+        it: "a flag before `-g` (and `-g` is only a flag, never a spec)",
+        line: "npm install --no-audit -g pkg@1.2.3",
+        specs: ["pkg@1.2.3"],
+      },
+      { it: "the `npm add` spelling", line: "npm add -g pkg@1.2.3", specs: ["pkg@1.2.3"] },
+      { it: "a local install is not a global one", line: "npm install pkg@1.2.3", specs: null },
+    ])("the parser: $it", (c) => {
+      const got = globalNpmInstalls(`${c.line}\n`);
+      if (c.specs === null) expect(got).toHaveLength(0);
+      else expect(got.map((g) => g.specs)).toEqual([c.specs]);
+    });
+
+    it("every global npm install in the workflow names only packages at exact versions", () => {
+      const installs: Array<{ where: string; line: string; specs: string[] }> = [];
       for (const [jobName, job] of Object.entries(wf.jobs)) {
         for (const step of job.steps ?? []) {
-          for (const line of (step.run ?? "").split("\n")) {
-            if (/npm (install|i) -g/.test(line)) {
-              out.push({
-                job: jobName,
-                step: step.name ?? step.uses ?? "(unnamed)",
-                line: line.trim(),
-              });
-            }
+          for (const g of globalNpmInstalls(step.run ?? "")) {
+            installs.push({
+              where: `job ${jobName} step ${step.name ?? step.uses ?? "(unnamed)"}`,
+              line: g.line,
+              specs: g.specs,
+            });
           }
         }
       }
-      return out;
-    };
-
-    it("every global npm install in the workflow names one package at one exact version", () => {
-      const installs = globalInstalls();
       expect(installs.length).toBeGreaterThan(0);
-      for (const { job, step, line } of installs) {
-        const where = `job ${job} step ${step}`;
-        const specs = [...line.matchAll(/npm (?:install|i) -g\s+(\S+)/g)].map((m) => m[1]);
-        expect(specs, where).toHaveLength(1);
-        // `name@1.2.3` only: a bare name, a range (^11.5.1, >=11, 11.x) or a
-        // dist-tag (latest, next) all leave the installed version to the
+      for (const { where, line, specs } of installs) {
+        // A bare name, a range (^11.5.1, >=11, 11.x) or a dist-tag (latest,
+        // next) on ANY package leaves its installed version to the
         // registry's answer at publish time.
-        expect(specs[0], `${where}: ${specs[0]}`).toMatch(
-          /^(@[^/@\s]+\/)?[^/@\s]+@\d+\.\d+\.\d+$/,
-        );
+        expect(specs.length, `${where}: ${line} names no package?`).toBeGreaterThan(0);
+        for (const spec of specs) {
+          expect(spec, `${where}: ${spec}`).toMatch(/^(@[^/@\s]+\/)?[^/@\s]+@\d+\.\d+\.\d+$/);
+        }
       }
     });
 

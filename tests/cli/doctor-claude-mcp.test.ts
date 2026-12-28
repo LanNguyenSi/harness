@@ -178,11 +178,13 @@ describe("doctor — claude-code MCP per-server status mapping", () => {
     expect(byName.get("ok-server")?.status).toBe("ok");
     expect(byName.get("failed-server")?.status).toBe("error");
     // A failed server started through the list inherits the reduced
-    // environment doctor gave the list, so the line says that and names the
-    // one place a missing variable is declared. The healthy line says
-    // neither.
+    // environment doctor gave the list, so the line says that, names the
+    // place a missing variable is declared, AND the second step: the list
+    // starts servers from Claude's own registry, so the server must be
+    // registered again afterwards to pick the declaration up. The healthy
+    // line says neither.
     expect(byName.get("failed-server")?.message).toMatch(
-      /reduced environment.*declare what the server needs under that server's `env:`/,
+      /reduced environment.*declare what the server needs under that server's `env:`.*claude mcp remove --scope user .*claude mcp add-json --scope user /,
     );
     expect(byName.get("ok-server")?.message).toBe("Connected");
     expect(byName.get("warn-auth-server")?.message).toBe("Needs authentication");

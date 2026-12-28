@@ -7,7 +7,9 @@ import type { Manifest } from "../schema/index.js";
 import { VERSION_PROBE_REDUCED_ENV } from "./probe-env.js";
 import {
   programNotFoundMessage,
+  programUnstartableMessage,
   VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
   type VersionProbe,
   type VersionProbeResult,
 } from "./version-probe.js";
@@ -80,7 +82,9 @@ export interface MemoryOptions {
    * spawnSync probe at CLI invocation. Returning `null` is treated as
    * "version probe failed" and emits a warn line that names the reduced
    * environment; `VERSION_PROBE_PROGRAM_NOT_FOUND` emits a warn line that
-   * says the program is not found and names no environment.
+   * says the program is not found, and `VERSION_PROBE_PROGRAM_UNSTARTABLE`
+   * one that says it exists but could not be started (missing interpreter);
+   * neither names an environment.
    */
   versionProbe?: (cmd: readonly string[]) => VersionProbeResult;
 }
@@ -314,6 +318,9 @@ function judgeRouterVersion(
 ): RouterVersionReport {
   if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
     return { status: "warn", message: programNotFoundMessage(command) };
+  }
+  if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+    return { status: "warn", message: programUnstartableMessage(command) };
   }
   if (stdout === null) {
     return {

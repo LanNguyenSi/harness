@@ -9,7 +9,10 @@ import {
   dependenciesForProfile,
   formatDependencyTable,
   installPackagesGlobally,
+  PROFILE_DEPENDENCIES,
 } from "../../src/cli/init/dependencies.js";
+import { FULL_TEMPLATE } from "../../src/cli/init/templates.js";
+import { parse as parseYaml } from "yaml";
 import { HermeticSpawnViolationError } from "../../src/runtime/hermetic-spawn-guard.js";
 import { NUMERIC_VERSION_PATTERN, compareNumericVersions } from "../../src/io/version-compare.js";
 let tmpBin: string;
@@ -61,11 +64,24 @@ describe("dependenciesForProfile — chain composition", () => {
 });
 
 describe("checkDependencies — PATH resolution", () => {
+  // The expected spec of one dependency, derived from the one place that
+  // declares it, so a Renovate version bump never breaks a test.
+  function specFor(binary: string): string {
+    const all = [
+      ...PROFILE_DEPENDENCIES.solo,
+      ...PROFILE_DEPENDENCIES.team,
+      ...PROFILE_DEPENDENCIES.full,
+    ];
+    const dep = all.find((d) => d.binary === binary);
+    if (dep === undefined) throw new Error(`no PROFILE_DEPENDENCIES entry for ${binary}`);
+    return `${dep.npmPackage}@${dep.version}`;
+  }
+
   it("reports all-missing when PATH has no relevant binaries", () => {
     const result = checkDependencies("solo", { pathEnv: tmpBin });
     expect(result.statuses.every((s) => !s.installed)).toBe(true);
     // The entry a missing dep leaves is the pinned spec, ready for `npm i -g`.
-    expect(result.missingPackages).toContain("@lannguyensi/memory-router@0.10.0");
+    expect(result.missingPackages).toContain(specFor("memory-router-user-prompt-submit"));
   });
 
   it("dedupes missingPackages when several binaries share one npm package", () => {
@@ -96,9 +112,11 @@ describe("checkDependencies — PATH resolution", () => {
     const mr = result.statuses.find((s) => s.dep.binary === "memory-router-user-prompt-submit");
     expect(mr?.installed).toBe(true);
     expect(mr?.resolvedPath).toBe(path.join(tmpBin, "memory-router-user-prompt-submit"));
-    // A tool found on PATH is not touched: no spec for it, whatever version
-    // it happens to be.
-    expect(result.missingPackages).not.toContain("@lannguyensi/memory-router@0.10.0");
+    // A tool found on PATH is not touched: NO spec for its package survives
+    // in the missing list, in any version spelling, whatever version the
+    // present binary happens to be.
+    const pkg = mr?.dep.npmPackage ?? "";
+    expect(result.missingPackages.filter((spec) => spec.startsWith(pkg))).toEqual([]);
   });
 });
 
@@ -114,13 +132,45 @@ describe("the install pins", () => {
     ...dependenciesForCustom({ packs: [], mcps: ["codebase-oracle"], memoryDir: "m" }),
   ];
 
-  it("covers every installable dependency of every profile", () => {
-    expect([...new Set(pinned.map((d) => `${d.npmPackage}@${d.version}`))].sort()).toEqual([
-      "@agent-tasks/mcp-bridge@0.12.0",
-      "@lannguyensi/codebase-oracle@0.14.1",
-      "@lannguyensi/grounding-mcp@0.15.1",
-      "@lannguyensi/memory-router@0.10.0",
-    ]);
+  it("covers every installable dependency, derived from the declarations themselves", () => {
+    // The expected set comes from the raw layer declarations plus the one
+    // custom-only dependency; the actual set comes from the profile chains.
+    // A chain that drops a layer, or a dep that leaves the chain, breaks the
+    // equality; so does a pin that stops existing in the declarations.
+    const declared = [
+      ...Object.values(PROFILE_DEPENDENCIES).flat(),
+      ...dependenciesForCustom({
+        packs: [],
+        mcps: ["agent-tasks", "grounding-mcp", "memory-router", "codebase-oracle"],
+        memoryDir: "m",
+      }),
+    ];
+    const want = [...new Set(declared.map((d) => `${d.npmPackage}@${d.version}`))].sort();
+    expect([...new Set(pinned.map((d) => `${d.npmPackage}@${d.version}`))].sort()).toEqual(want);
+    expect(want.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // Each pin and each `minVersion` must agree with the manifest floor the
+  // wizard's own FULL_TEMPLATE writes for the same binary: an install below
+  // the floor would produce a manifest that fails its own `harness doctor`.
+  it.each(
+    [...new Map(
+      [...Object.values(PROFILE_DEPENDENCIES).flat()].map((d) => [d.binary, d] as const),
+    ).values()].map((dep) => [dep.binary, dep] as const),
+  )("%s matches the FULL_TEMPLATE floor", (binary, dep) => {
+    const full = parseYaml(FULL_TEMPLATE) as {
+      tools: { mcp: Array<{ command: string[]; min_version?: string }> };
+      memory?: { router?: { command?: string[]; min_version?: string } };
+    };
+    const entry =
+      full.tools.mcp.find((m) => m.command?.[0] === binary) ??
+      (full.memory?.router?.command?.[0] === binary ? full.memory.router : undefined);
+    expect(entry, `FULL_TEMPLATE declares ${binary}`).toBeDefined();
+    expect(dep.minVersion, `${binary} carries the manifest floor`).toBe(entry?.min_version);
+    expect(
+      compareNumericVersions(dep.version, entry?.min_version ?? "0.0.0"),
+      `${dep.npmPackage}@${dep.version} vs FULL_TEMPLATE floor ${entry?.min_version}`,
+    ).toBeGreaterThanOrEqual(0);
   });
 
   it.each(pinned.map((dep) => [dep.npmPackage, dep] as const))(
@@ -147,7 +197,9 @@ describe("formatDependencyTable — rendered surface", () => {
     expect(text).toContain("✗ memory-router-user-prompt-submit");
     // The missing row names the exact spec the install will run, so the
     // table and the `npm i -g` prompt cannot disagree.
-    expect(text).toContain("→ @lannguyensi/memory-router@0.10.0");
+    const dep = result.statuses.find((s) => s.dep.binary === "memory-router-user-prompt-submit")!
+      .dep;
+    expect(text).toContain(`→ ${dep.npmPackage}@${dep.version}`);
   });
 
   it('announces "all present" when nothing is missing', () => {

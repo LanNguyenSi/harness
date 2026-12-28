@@ -27,11 +27,24 @@ const config = JSON.parse(
 ) as { customManagers?: RegexManager[] };
 const managers = config.customManagers ?? [];
 
-function managerMatching(pathPattern: string): RegexManager {
+/**
+ * Find the manager that reads a real file path. Renovate's
+ * `managerFilePatterns` are the `/…/` form (a JavaScript regex between two
+ * slashes, plus optional flags), so the inner expression is compiled and
+ * matched against the path itself: a substring of a pattern is not a match,
+ * and a pattern that lost its closing slash is not a valid one.
+ */
+function managerMatching(filePath: string): RegexManager {
   const found = managers.filter((m) =>
-    (m.managerFilePatterns ?? []).some((p) => p.includes(pathPattern)),
+    (m.managerFilePatterns ?? []).some((p) => {
+      const form = /^\/(.*)\/([a-z]*)$/.exec(p);
+      if (form === null) {
+        throw new Error(`managerFilePatterns entry ${p} is not a /…/ pattern`);
+      }
+      return new RegExp(form[1]!, form[2]!).test(filePath);
+    }),
   );
-  expect(found, `a regex manager for ${pathPattern}`).toHaveLength(1);
+  expect(found, `a regex manager for ${filePath}`).toHaveLength(1);
   return found[0]!;
 }
 
@@ -59,7 +72,7 @@ describe("renovate.json regex managers", () => {
   });
 
   it("matches every pinned dependency of the init wizard, exactly once each", () => {
-    const manager = managerMatching("src/cli/init/dependencies");
+    const manager = managerMatching("src/cli/init/dependencies.ts");
     const pins = [
       ...dependenciesForProfile("solo"),
       ...dependenciesForProfile("team"),
@@ -77,7 +90,7 @@ describe("renovate.json regex managers", () => {
   });
 
   it("matches the npm version the publish job installs, exactly once", () => {
-    const manager = managerMatching("publish-npm");
+    const manager = managerMatching(".github/workflows/publish-npm.yml");
     // The pin as the workflow itself states it, read through the YAML parser
     // rather than through the manager's own expression.
     const workflow = parseYaml(

@@ -10,7 +10,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultVersionProbe } from "../../src/cli/index.js";
-import { VERSION_PROBE_PROGRAM_NOT_FOUND } from "../../src/probes/version-probe.js";
+import {
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+} from "../../src/probes/version-probe.js";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -95,7 +98,7 @@ describe("defaultVersionProbe", () => {
     expect(Date.now() - start).toBeLessThan(1500);
   });
 
-  // A missing program reached through a shell answers with exit 127, which
+  // A missing program reached through a shell (`sh -c "no-such-bin --version"`) answers with exit 127, which
   // carries no more information than any other non-zero exit of that shell:
   // it stays a plain failed probe, so the doctor line keeps its
   // reduced-environment sentence.
@@ -107,6 +110,70 @@ describe("defaultVersionProbe", () => {
       ).toBeNull();
     },
   );
+
+  // ENOENT from `spawn` has two causes, and only one of them is a missing
+  // install: an existing script's shebang names an interpreter that does not
+  // exist. Telling them apart by looking the program up after the failed
+  // start is what lets the doctor line name the real cause; both answers
+  // carry no environment sentence, and every other start failure (EACCES:
+  // the file exists but may not be executed) stays a failed probe that
+  // keeps the sentence.
+  it.skipIf(process.platform === "win32").each([
+    {
+      it: "answers not-found for a program that does not exist",
+      make: false,
+      shebang: "#!/bin/sh",
+      mode: 0o755,
+      onPath: false,
+      want: "not-found",
+    },
+    {
+      it: "answers unstartable for an existing script whose shebang interpreter is missing",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: false,
+      want: "unstartable",
+    },
+    {
+      it: "answers unstartable for the same script found on the PATH the child got",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: true,
+      want: "unstartable",
+    },
+    {
+      it: "answers null for a file that exists but may not be executed (EACCES)",
+      make: true,
+      shebang: "#!/bin/sh",
+      mode: 0o644,
+      onPath: false,
+      want: null,
+    },
+  ])("$it", async (c) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-version-probe-enoent-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const script = path.join(dir, "probe-target");
+    if (c.make) {
+      fs.writeFileSync(script, `${c.shebang}\necho 1.2.3\n`, "utf8");
+      fs.chmodSync(script, c.mode);
+    }
+    const argv = c.onPath
+      ? (() => {
+          const saved = process.env.PATH;
+          process.env.PATH = `${dir}${path.delimiter}${saved ?? ""}`;
+          cleanups.push(() => {
+            process.env.PATH = saved;
+          });
+          return ["probe-target"];
+        })()
+      : [script];
+    const out = await defaultVersionProbe(argv);
+    if (c.want === "not-found") expect(out).toBe(VERSION_PROBE_PROGRAM_NOT_FOUND);
+    else if (c.want === "unstartable") expect(out).toBe(VERSION_PROBE_PROGRAM_UNSTARTABLE);
+    else expect(out).toBeNull();
+  });
 
   const LIMIT = 64 * 1024;
   const writes = (count: number, char = "v") => `process.stdout.write("${char}".repeat(${count}))`;

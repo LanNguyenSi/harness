@@ -10,7 +10,7 @@ import { defaultVersionProbe } from "../../src/cli/index.js";
 import { format } from "../../src/cli/doctor/format.js";
 import { VERSION } from "../../src/version.js";
 import type { McpProbe, McpProbeResult } from "../../src/probes/mcp.js";
-import { VERSION_PROBE_PROGRAM_NOT_FOUND } from "../../src/probes/version-probe.js";
+import { VERSION_PROBE_PROGRAM_NOT_FOUND, VERSION_PROBE_PROGRAM_UNSTARTABLE } from "../../src/probes/version-probe.js";
 import type { McpServer } from "../../src/schema/index.js";
 import type { ClaudeMcpExec } from "../../src/io/claude-mcp.js";
 import { STUB_NPM_BIN_EXEC_UNKNOWN } from "../_helpers/npm-bin-exec.js";
@@ -2949,8 +2949,7 @@ policies: []
   // reduced environment never makes a program absent. The companion (a
   // command that ran and failed, sentence on all four lines) is pinned by the
   // test above.
-  it("says not found, and no environment sentence, when the version command's program is missing", async () => {
-    const home = makeFixture({ "router.sh": "#!/bin/sh\n" });
+  const writeFourVersionProbeManifest = (home: string): string => {
     fs.writeFileSync(
       path.join(home, "harness.yaml"),
       `version: 1
@@ -2982,8 +2981,14 @@ hooks:
 policies: []
 `,
     );
+    return path.join(home, "harness.yaml");
+  };
+
+  it("says not found, and no environment sentence, when the version command's program is missing", async () => {
+    const home = makeFixture({ "router.sh": "#!/bin/sh\n" });
+    const configPath = writeFourVersionProbeManifest(home);
     const report = await doctor({
-      configPath: path.join(home, "harness.yaml"),
+      configPath,
       homeOverride: home,
       mcpProbe: new FakeProbe({ "mcp-tool": { kind: "missing-verb" } }),
       versionProbe: () => VERSION_PROBE_PROGRAM_NOT_FOUND,
@@ -3005,7 +3010,40 @@ policies: []
     expect(report.tools.cli[0]?.status).toBe("warn");
     expect(report.tools.mcpVersions[0]?.status).toBe("warn");
     expect(report.memory.routerVersion?.status).toBe("warn");
-    expect(report.hooks[0]?.version?.kind).toBe("probe_failed");
+    expect(report.hooks[0]?.version).toMatchObject({ kind: "probe_failed" });
+    expect(format(report)).not.toContain("runs with a reduced environment");
+  });
+
+  // The third answer of the probe: `spawn` reported ENOENT but the program
+  // exists (its shebang interpreter is what is missing). The line names that
+  // cause instead of "not found", and names NO environment either.
+  it("says the program exists but could not be started, and no environment sentence, when its interpreter is missing", async () => {
+    const home = makeFixture({ "router.sh": "#!/bin/sh\n" });
+    const configPath = writeFourVersionProbeManifest(home);
+    const report = await doctor({
+      configPath,
+      homeOverride: home,
+      mcpProbe: new FakeProbe({ "mcp-tool": { kind: "missing-verb" } }),
+      versionProbe: () => VERSION_PROBE_PROGRAM_UNSTARTABLE,
+      pathEnv: "",
+      claudeMcpExec: NO_CLAUDE_CLI,
+      npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+    });
+    expect([
+      report.tools.cli[0]?.message,
+      report.tools.mcpVersions[0]?.message,
+      report.memory.routerVersion?.message,
+      report.hooks[0]?.version?.message,
+    ]).toEqual([
+      "version command could not be started: cli-version (the program exists but could not be run: its interpreter was not found)",
+      "version command could not be started: mcp-version (the program exists but could not be run: its interpreter was not found)",
+      "version command could not be started: router-version (the program exists but could not be run: its interpreter was not found)",
+      "version command could not be started: hook-version (the program exists but could not be run: its interpreter was not found)",
+    ]);
+    expect(report.tools.cli[0]?.status).toBe("warn");
+    expect(report.tools.mcpVersions[0]?.status).toBe("warn");
+    expect(report.memory.routerVersion?.status).toBe("warn");
+    expect(report.hooks[0]?.version).toMatchObject({ kind: "probe_failed" });
     expect(format(report)).not.toContain("runs with a reduced environment");
   });
 
