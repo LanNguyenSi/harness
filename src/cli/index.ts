@@ -31,35 +31,24 @@ const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
 
 /**
- * Would `spawn` resolve `exe` for a child with `env`? As the OS does: a name
- * containing a directory separator must itself be an executable file;
- * otherwise every entry of the PATH the child got is searched for an
- * executable file of that name (on win32, with each PATHEXT extension tried
- * too). This is the lookup that tells a spawn-time ENOENT between the two
- * causes it has: no program of that name exists, versus an existing script
- * whose shebang interpreter does not exist.
+ * Would `spawn` find a program `exe` for a child with `env`, on POSIX: a name
+ * with a slash is the file itself; otherwise every entry of the PATH the
+ * child got is searched, an empty entry being the working directory. This is
+ * the lookup that tells a spawn-time ENOENT between the two causes it has: no
+ * program of that name exists, versus an existing script whose shebang
+ * interpreter does not exist.
  */
-function spawnResolvesToProgram(exe: string, env: NodeJS.ProcessEnv): boolean {
+function spawnFindsProgram(exe: string, env: NodeJS.ProcessEnv): boolean {
   const usable = (p: string): boolean => {
     try {
-      return fs.statSync(p).isFile() && fs.accessSync(p, fs.constants.X_OK) === undefined;
+      fs.accessSync(p, fs.constants.X_OK);
+      return fs.statSync(p).isFile();
     } catch {
       return false;
     }
   };
-  const candidates = (base: string): string[] => {
-    if (process.platform !== "win32" || path.extname(base) !== "") return [base];
-    const exts = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "");
-    return [base, ...exts.map((ext) => base + ext.toLowerCase())];
-  };
-  if (exe.includes("/") || exe.includes("\\") || /^[a-zA-Z]:/.test(exe)) {
-    return candidates(exe).some(usable);
-  }
-  for (const dir of (env.PATH ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    if (candidates(path.join(dir, exe)).some(usable)) return true;
-  }
-  return false;
+  if (exe.includes("/")) return usable(exe);
+  return (env.PATH ?? "").split(":").some((dir) => usable(path.join(dir || ".", exe)));
 }
 
 export async function defaultVersionProbe(cmd: readonly string[]): Promise<VersionProbeResult> {
@@ -91,7 +80,10 @@ export async function defaultVersionProbe(cmd: readonly string[]): Promise<Versi
   // and stays `null`.
   if (exit?.kind === "spawn-error") {
     if (exit.error.code !== "ENOENT") return null;
-    return spawnResolvesToProgram(exe, env)
+    // On win32 ENOENT also stands for an installed `.cmd` shim, which spawn
+    // does not run without a shell: neither answer below would be known true.
+    if (process.platform === "win32") return null;
+    return spawnFindsProgram(exe, env)
       ? VERSION_PROBE_PROGRAM_UNSTARTABLE
       : VERSION_PROBE_PROGRAM_NOT_FOUND;
   }

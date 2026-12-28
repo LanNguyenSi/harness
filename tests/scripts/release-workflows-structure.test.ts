@@ -296,72 +296,42 @@ describe("publish-npm.yml", () => {
   // ran, after the CI gate already passed. 11.5.1 is the oldest npm with npm
   // Trusted Publishing (OIDC); node 22 bundles npm 10, hence the upgrade.
   describe("the npm the publish job installs", () => {
-    // Parse a shell line the way the check needs to: split into tokens,
-    // find `npm` and its install/i/add subcommand, treat the install as
-    // global when `-g` or `--global` appears ANYWHERE after it (also
-    // behind another flag), and collect every non-flag argument after the
-    // subcommand as an installed spec (an install may name several
-    // packages; each one must be exact).
-    function globalNpmInstalls(run: string): Array<{ line: string; specs: string[] }> {
-      const out: Array<{ line: string; specs: string[] }> = [];
-      for (const raw of run.split("\n")) {
-        const line = raw.trim();
-        const tokens = line.split(/\s+/);
-        const at = tokens.indexOf("npm");
-        if (at === -1) continue;
-        const sub = tokens[at + 1] ?? "";
-        if (sub !== "install" && sub !== "i" && sub !== "add") continue;
-        const rest = tokens.slice(at + 2);
-        if (!rest.some((t) => t === "-g" || t === "--global")) continue;
-        out.push({ line, specs: rest.filter((t) => !t.startsWith("-")) });
-      }
-      return out;
-    }
+    // One form is allowed and every other line that puts npm and a global
+    // flag together is refused, whatever it installs. That way a second
+    // command on the line, a second package, another alias or another flag
+    // order needs no parser that knows it.
+    const ALLOWED = /^npm install -g npm@\d+\.\d+\.\d+ --no-audit --no-fund$/;
+    const refusedGlobalInstalls = (run: string): string[] =>
+      run
+        .replace(/\\\n/g, " ")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /\bnpm\b/.test(line))
+        .filter((line) => /\s(-[a-zA-Z]*g[a-zA-Z]*|--global|--location)(?=[\s=]|$)/.test(line))
+        .filter((line) => !ALLOWED.test(line));
 
     it.each([
-      { it: "a flag after the spec", line: "npm install -g pkg@1.2.3 --no-audit", specs: ["pkg@1.2.3"] },
-      {
-        it: "a SECOND package, so the exactness check sees all of them",
-        line: "npm install -g pkg@1.2.3 other@^2.0.0",
-        specs: ["pkg@1.2.3", "other@^2.0.0"],
-      },
-      { it: "`--global` instead of `-g`", line: "npm i --global pkg@1.2.3", specs: ["pkg@1.2.3"] },
-      {
-        it: "a flag before `-g` (and `-g` is only a flag, never a spec)",
-        line: "npm install --no-audit -g pkg@1.2.3",
-        specs: ["pkg@1.2.3"],
-      },
-      { it: "the `npm add` spelling", line: "npm add -g pkg@1.2.3", specs: ["pkg@1.2.3"] },
-      { it: "a local install is not a global one", line: "npm install pkg@1.2.3", specs: null },
-    ])("the parser: $it", (c) => {
-      const got = globalNpmInstalls(`${c.line}\n`);
-      if (c.specs === null) expect(got).toHaveLength(0);
-      else expect(got.map((g) => g.specs)).toEqual([c.specs]);
+      { line: "npm install -g npm@11.21.3 --no-audit --no-fund", refused: false },
+      { line: "npm ci --no-audit --no-fund", refused: false },
+      { line: "npm install -g npm@^11.5.1 --no-audit --no-fund", refused: true },
+      { line: "npm install -g npm@latest --no-audit --no-fund", refused: true },
+      { line: "npm install -g npm@11.21.3 other@^2.0.0 --no-audit --no-fund", refused: true },
+      { line: "npm ci && npm install -g other@latest", refused: true },
+      { line: "npm install -g npm@11.21.3 --no-audit --no-fund && npm i -g other", refused: true },
+      { line: "npm -g install npm@^11.5.1", refused: true },
+      { line: "npm in --no-audit -fg other@latest", refused: true },
+      { line: "npm add --global other@latest", refused: true },
+      { line: "npm install --location=global other@latest", refused: true },
+      { line: "npm install \\\n  -g other@latest", refused: true },
+    ])("the check on `$line`: refused=$refused", ({ line, refused }) => {
+      expect(refusedGlobalInstalls(line).length > 0).toBe(refused);
     });
 
-    it("every global npm install in the workflow names only packages at exact versions", () => {
-      const installs: Array<{ where: string; line: string; specs: string[] }> = [];
-      for (const [jobName, job] of Object.entries(wf.jobs)) {
-        for (const step of job.steps ?? []) {
-          for (const g of globalNpmInstalls(step.run ?? "")) {
-            installs.push({
-              where: `job ${jobName} step ${step.name ?? step.uses ?? "(unnamed)"}`,
-              line: g.line,
-              specs: g.specs,
-            });
-          }
-        }
-      }
-      expect(installs.length).toBeGreaterThan(0);
-      for (const { where, line, specs } of installs) {
-        // A bare name, a range (^11.5.1, >=11, 11.x) or a dist-tag (latest,
-        // next) on ANY package leaves its installed version to the
-        // registry's answer at publish time.
-        expect(specs.length, `${where}: ${line} names no package?`).toBeGreaterThan(0);
-        for (const spec of specs) {
-          expect(spec, `${where}: ${spec}`).toMatch(/^(@[^/@\s]+\/)?[^/@\s]+@\d+\.\d+\.\d+$/);
-        }
-      }
+    it("the workflow holds no global npm install but the one of an exact npm", () => {
+      const found = Object.entries(wf.jobs).flatMap(([name, job]) =>
+        (job.steps ?? []).flatMap((step) => refusedGlobalInstalls(step.run ?? "").map((line) => `${name}: ${line}`)),
+      );
+      expect(found).toEqual([]);
     });
 
     it("installs one exact npm at or above the Trusted-Publishing floor and prints what it got", () => {

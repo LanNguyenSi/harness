@@ -3,7 +3,7 @@
 // that declare one (`tools.cli[]`, `tools.mcp[]`, `hooks[]`,
 // `memory.router`) make of it.
 //
-// Three answers, not two:
+// Four answers:
 //   - a string: the command's stdout, parsed by the caller into a version;
 //   - `VERSION_PROBE_PROGRAM_NOT_FOUND`: the program the command names is not
 //     there (`spawn` reported ENOENT and a lookup after it found nothing).

@@ -144,6 +144,24 @@ describe("defaultVersionProbe", () => {
       want: "unstartable",
     },
     {
+      it: "answers unstartable for the same script found in the working directory through an empty PATH entry",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: true,
+      pathEntry: "",
+      want: "unstartable",
+    },
+    {
+      it: "answers null on win32, where an installed .cmd shim fails to start the same way",
+      make: false,
+      shebang: "#!/bin/sh",
+      mode: 0o755,
+      onPath: false,
+      platform: "win32",
+      want: null,
+    },
+    {
       it: "answers null for a file that exists but may not be executed (EACCES)",
       make: true,
       shebang: "#!/bin/sh",
@@ -159,17 +177,21 @@ describe("defaultVersionProbe", () => {
       fs.writeFileSync(script, `${c.shebang}\necho 1.2.3\n`, "utf8");
       fs.chmodSync(script, c.mode);
     }
-    const argv = c.onPath
-      ? (() => {
-          const saved = process.env.PATH;
-          process.env.PATH = `${dir}${path.delimiter}${saved ?? ""}`;
-          cleanups.push(() => {
-            process.env.PATH = saved;
-          });
-          return ["probe-target"];
-        })()
-      : [script];
-    const out = await defaultVersionProbe(argv);
+    if (c.onPath) {
+      const [savedPath, savedCwd] = [process.env.PATH, process.cwd()];
+      cleanups.push(() => {
+        process.env.PATH = savedPath;
+        process.chdir(savedCwd);
+      });
+      process.env.PATH = `${c.pathEntry ?? dir}:${savedPath ?? ""}`;
+      if (c.pathEntry === "") process.chdir(dir);
+    }
+    if (c.platform !== undefined) {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      cleanups.push(() => Object.defineProperty(process, "platform", platform));
+      Object.defineProperty(process, "platform", { ...platform, value: c.platform });
+    }
+    const out = await defaultVersionProbe([c.onPath ? "probe-target" : script]);
     if (c.want === "not-found") expect(out).toBe(VERSION_PROBE_PROGRAM_NOT_FOUND);
     else if (c.want === "unstartable") expect(out).toBe(VERSION_PROBE_PROGRAM_UNSTARTABLE);
     else expect(out).toBeNull();
