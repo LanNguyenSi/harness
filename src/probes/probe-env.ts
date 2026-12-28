@@ -3,7 +3,14 @@
 // single enforcement point instead of a convention each spawn site has to
 // remember. Both probe kinds go through it: the MCP health probe
 // (`RealMcpProbe` in `src/probes/mcp.ts`) and the version probe
-// (`defaultVersionProbe` in `src/cli/index.ts`).
+// (`defaultVersionProbe` in `src/cli/index.ts`). The two helper children
+// doctor runs for its own health (`npm prefix -g` in
+// `src/cli/doctor/npm-bin-path.ts`, and `claude mcp list` through
+// `src/cli/doctor/claude-mcp.ts`) get the same projection extended with the
+// few names each cannot work without
+// (`buildProbeEnvWithNames`, `NPM_PREFIX_CHILD_ENV_NAMES`,
+// `CLAUDE_LIST_CHILD_ENV_NAMES`), so no doctor child inherits the operator's
+// environment.
 //
 // What the child sees:
 //   - the names on PROBE_ENV_ALLOWLIST that are SET in the parent;
@@ -273,9 +280,63 @@ export const REDUCED_ENVIRONMENT_HINT =
   "plus a declared `env:` for an MCP server); a variable the server needs may be missing";
 
 /**
+ * Names a doctor helper child needs ON TOP of {@link PROBE_ENV_ALLOWLIST}.
+ * Compared without case on every platform (unlike the allowlist, which only
+ * does that on win32): `npm` reads its `npm_config_*` names case
+ * insensitively wherever it runs, so a shell that exported
+ * `NPM_CONFIG_PREFIX` must not lose it here.
+ */
+export const NPM_PREFIX_CHILD_ENV_NAMES: readonly string[] = [
+  "PREFIX",
+  "DESTDIR",
+  "npm_config_prefix",
+  "npm_config_userconfig",
+  "npm_config_globalconfig",
+];
+
+/** The one name `claude mcp list` needs on top of the allowlist. */
+export const CLAUDE_LIST_CHILD_ENV_NAMES: readonly string[] = ["CLAUDE_CONFIG_DIR"];
+
+/**
+ * The environment of a doctor HELPER child (`npm prefix -g`,
+ * `claude mcp list`): the same allowlist projection {@link buildProbeEnv}
+ * gives a probe, extended with `extraNames` taken from the parent in
+ * whatever case the parent spells them. One function for both, so neither
+ * spawn site can quietly go back to inheriting `process.env`.
+ *
+ * An extra name already on the allowlist (`npm_config_prefix`,
+ * `npm_config_userconfig`) is simply kept in the parent's own spelling,
+ * which is what the case-insensitive match is for.
+ */
+export function buildProbeEnvWithNames(
+  extraNames: readonly string[],
+  opts: BuildProbeEnvOptions = {},
+): NodeJS.ProcessEnv {
+  const parentEnv = opts.parentEnv ?? process.env;
+  const { env } = buildProbeEnv(undefined, opts);
+  const wanted = new Set(extraNames.map((name) => name.toLowerCase()));
+  for (const [name, value] of Object.entries(parentEnv)) {
+    if (value === undefined) continue;
+    if (wanted.has(name.toLowerCase())) env[name] = value;
+  }
+  return env;
+}
+
+/**
  * The sentence a failed version-command line says (`tools.cli[]`,
  * `tools.mcp[]`, `hooks[]`, `memory.router`). A version command has no
  * declared `env:` behind it, so its child sees the allowlist projection only.
  */
 export const VERSION_PROBE_REDUCED_ENV =
   "the version probe runs with a reduced environment (a fixed allowlist of variable names)";
+
+/**
+ * The extra clause a `claude mcp list` line carries for a server that failed
+ * to connect: doctor ran the list with a reduced environment, so the server
+ * the list started inherited a projection of it, and the manifest's `env:` is
+ * where a missing name is declared.
+ */
+export const CLAUDE_LIST_FAILED_ENV_HINT =
+  "harness doctor started this with a reduced environment (a fixed allowlist of variable names, " +
+  "plus `CLAUDE_CONFIG_DIR`), and the server it started inherits it; declare what the server " +
+  "needs under that server's `env:` in harness.yaml";

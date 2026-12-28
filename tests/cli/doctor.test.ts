@@ -10,6 +10,7 @@ import { defaultVersionProbe } from "../../src/cli/index.js";
 import { format } from "../../src/cli/doctor/format.js";
 import { VERSION } from "../../src/version.js";
 import type { McpProbe, McpProbeResult } from "../../src/probes/mcp.js";
+import { VERSION_PROBE_PROGRAM_NOT_FOUND } from "../../src/probes/version-probe.js";
 import type { McpServer } from "../../src/schema/index.js";
 import type { ClaudeMcpExec } from "../../src/io/claude-mcp.js";
 import { STUB_NPM_BIN_EXEC_UNKNOWN } from "../_helpers/npm-bin-exec.js";
@@ -2820,6 +2821,67 @@ tools:
     }
   }, 20_000);
 
+  // The two children doctor runs for its OWN health take the same projection
+  // as the probe children: `npm prefix -g` (which npm answers from its
+  // prefix config, so the five prefix/userconfig names come along) and
+  // `claude mcp list` (which starts every registered server, so the
+  // operator's whole shell used to reach those servers through it).
+  it("the npm prefix and claude mcp list children get the projection, each with its own extra names", async () => {
+    const home = makeFixture({
+      "harness.yaml": `version: 1
+hooks: []
+policies: []
+tools:
+  mcp:
+    - name: alpha
+      command: [/usr/bin/true]
+      enabled: true
+  builtin:
+    known: []
+`,
+    });
+    process.env["HARNESS_DOCTOR_HELPER_SECRET"] = "leak-me";
+    try {
+      const seen: Record<string, NodeJS.ProcessEnv | undefined> = {};
+      await doctor({
+        configPath: path.join(home, "harness.yaml"),
+        homeOverride: home,
+        envOverride: {},
+        mcpProbe: new FakeProbe({}),
+        pathEnv: "",
+        probeEnv: { PATH: "/bin", HOME: "/h", PREFIX: "/prefix", CLAUDE_CONFIG_DIR: "/cfg" },
+        npmBinExec: async (_cmd, _args, env) => {
+          seen["npm"] = env;
+          return { code: 1, stdout: "", stderr: "stub" };
+        },
+        claudeMcpExec: async (_args, _timeoutMs, _configDir, env) => {
+          seen["claude"] = env;
+          return {
+            code: 0,
+            stdout: "alpha: /usr/bin/true - ✔ Connected",
+            stderr: "",
+            enoent: false,
+            timedOut: false,
+          };
+        },
+      });
+      expect(Object.keys(seen).sort()).toEqual(["claude", "npm"]);
+      for (const [who, env] of Object.entries(seen)) {
+        expect(env?.["PATH"], who).toBe("/bin");
+        expect(env?.["HOME"], who).toBe("/h");
+        // Would be there had the child inherited the real parent.
+        expect(env?.["HARNESS_DOCTOR_HELPER_SECRET"], who).toBeUndefined();
+        expect(env?.["VITEST"], who).toBeUndefined();
+      }
+      expect(seen["npm"]?.["PREFIX"]).toBe("/prefix");
+      expect(seen["npm"]?.["CLAUDE_CONFIG_DIR"]).toBeUndefined();
+      expect(seen["claude"]?.["CLAUDE_CONFIG_DIR"]).toBe("/cfg");
+      expect(seen["claude"]?.["PREFIX"]).toBeUndefined();
+    } finally {
+      delete process.env["HARNESS_DOCTOR_HELPER_SECRET"];
+    }
+  });
+
   // One manifest with a version command on each of the four surfaces that
   // run one. The injected probe answers later, as the production one does.
   it("runs version commands one after the other and says on each failed line that the environment is reduced", async () => {
@@ -2880,6 +2942,71 @@ policies: []
     expect(report.tools.mcpVersions[0]?.message).toContain(sentence);
     expect(report.memory.routerVersion?.message).toContain(sentence);
     expect(report.hooks[0]?.version?.message).toContain(sentence);
+  });
+
+  // The same four surfaces when the program the version command names is not
+  // there: each line says it is not found and names NO environment, because a
+  // reduced environment never makes a program absent. The companion (a
+  // command that ran and failed, sentence on all four lines) is pinned by the
+  // test above.
+  it("says not found, and no environment sentence, when the version command's program is missing", async () => {
+    const home = makeFixture({ "router.sh": "#!/bin/sh\n" });
+    fs.writeFileSync(
+      path.join(home, "harness.yaml"),
+      `version: 1
+tools:
+  cli:
+    - name: cli-tool
+      binary: /bin/sh
+      min_version: "1.0.0"
+      version_command: [cli-version]
+  mcp:
+    - name: mcp-tool
+      command: [mcp-bin]
+      min_version: "1.0.0"
+      version_command: [mcp-version]
+  builtin:
+    known: []
+memory:
+  router:
+    command: [${path.join(home, "router.sh")}]
+    min_version: "1.0.0"
+    version_command: [router-version]
+hooks:
+  - name: hooked
+    event: Stop
+    command: some-hook
+    blocking: false
+    min_version: "1.0.0"
+    version_command: [hook-version]
+policies: []
+`,
+    );
+    const report = await doctor({
+      configPath: path.join(home, "harness.yaml"),
+      homeOverride: home,
+      mcpProbe: new FakeProbe({ "mcp-tool": { kind: "missing-verb" } }),
+      versionProbe: () => VERSION_PROBE_PROGRAM_NOT_FOUND,
+      pathEnv: "",
+      claudeMcpExec: NO_CLAUDE_CLI,
+      npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN,
+    });
+    expect([
+      report.tools.cli[0]?.message,
+      report.tools.mcpVersions[0]?.message,
+      report.memory.routerVersion?.message,
+      report.hooks[0]?.version?.message,
+    ]).toEqual([
+      "version command not found: cli-version",
+      "version command not found: mcp-version",
+      "version command not found: router-version",
+      "version command not found: hook-version",
+    ]);
+    expect(report.tools.cli[0]?.status).toBe("warn");
+    expect(report.tools.mcpVersions[0]?.status).toBe("warn");
+    expect(report.memory.routerVersion?.status).toBe("warn");
+    expect(report.hooks[0]?.version?.kind).toBe("probe_failed");
+    expect(format(report)).not.toContain("runs with a reduced environment");
   });
 
   it("renders the probe-environment hint under a failed MCP line, and under a clean-exit no-response line", async () => {

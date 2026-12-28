@@ -142,10 +142,23 @@ export interface ClaudeMcpExec {
    * `configDir`, when given (batch19/T-005, Finding 2), is the value the
    * real spawn must expose as `CLAUDE_CONFIG_DIR` so it operates on
    * exactly the registry file the caller resolved `registryPath` from. A
-   * fake `exec` injected by a test is free to ignore this third argument
-   * entirely — it never spawns for real, so there is no env to align.
+   * fake `exec` is free to ignore this third argument entirely — it never
+   * spawns for real, so there is no env to align.
+   * `env`, when given, is the WHOLE environment the real spawn gets: the
+   * caller has decided the child does not inherit `process.env` (doctor's
+   * `claude mcp list` runs with the reduced probe environment,
+   * `src/probes/probe-env.ts`). It wins over `configDir`, so the caller
+   * that projects also carries the config dir itself. `undefined` (add /
+   * remove / get, and every `ensureMcpServers` call) keeps the inherited
+   * environment exactly as before. A fake `exec` may record it to pin
+   * which names reach the child.
    */
-  (args: string[], timeoutMs: number, configDir?: string): Promise<ClaudeMcpExecResult>;
+  (
+    args: string[],
+    timeoutMs: number,
+    configDir?: string,
+    env?: NodeJS.ProcessEnv,
+  ): Promise<ClaudeMcpExecResult>;
 }
 
 /**
@@ -194,11 +207,19 @@ export interface ClaudeMcpExec {
  * pre-existing behavior byte-for-byte: no explicit `env` key is passed to
  * `spawn` at all, i.e. plain `process.env` inheritance, exactly as before
  * this parameter existed.
+ * `env`: when the caller gives a whole environment, it is
+ * passed to `spawn` as the child's environment INSTEAD of any
+ * `process.env` inheritance, and it wins over `configDir` (the caller that
+ * projects the environment onto the child carries `CLAUDE_CONFIG_DIR` in
+ * it). This is how `harness doctor`'s `claude mcp list` keeps the reduced
+ * probe environment of every other child it starts; add / remove / get
+ * pass no `env` and keep the full environment they always had.
  */
 function realClaudeMcpExec(
   args: string[],
   timeoutMs: number,
   configDir?: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<ClaudeMcpExecResult> {
   // Every caller in this module passes >=2 elements (["mcp", <verb>, ...]),
   // so the fallback below is unreached today — kept anyway so a future
@@ -214,7 +235,11 @@ function realClaudeMcpExec(
     try {
       child = spawn("claude", args, {
         stdio: ["ignore", "pipe", "pipe"],
-        ...(configDir !== undefined ? { env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } } : {}),
+        ...(env !== undefined
+          ? { env }
+          : configDir !== undefined
+            ? { env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } }
+            : {}),
       });
     } catch (err) {
       const e = err as NodeJS.ErrnoException;
@@ -280,6 +305,15 @@ export interface ClaudeMcpCallOptions {
    * happens under test, so there is no env to align).
    */
   configDir?: string;
+  /**
+   * The WHOLE environment the real `claude` spawn gets, forwarded verbatim
+   * as `exec`'s fourth argument; when set it wins over `configDir` (see
+   * {@link ClaudeMcpExec}). `harness doctor` sets it for `claude mcp list`
+   * to the reduced probe environment plus `CLAUDE_CONFIG_DIR`
+   * (`src/probes/probe-env.ts`); `add` / `remove` / `get` leave it unset
+   * and keep inheriting `process.env`. Ignored by an injected test `exec`.
+   */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Claude Code's `mcpServers` entry shape: command + optional args/env (matches SettingsMcpServer in generate-settings.ts). */
@@ -333,7 +367,12 @@ export async function addJsonMcpServer(
   const exec = opts.exec ?? realClaudeMcpExec;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const json = JSON.stringify(compactSpec(spec));
-  const r = await exec(["mcp", "add-json", "--scope", "user", name, json], timeoutMs, opts.configDir);
+  const r = await exec(
+    ["mcp", "add-json", "--scope", "user", name, json],
+    timeoutMs,
+    opts.configDir,
+    opts.env,
+  );
   if (r.timedOut) {
     return { status: "timeout", message: `claude mcp add-json timed out after ${timeoutMs}ms`, code: r.code };
   }
@@ -367,7 +406,7 @@ export async function removeMcpServer(
 ): Promise<RemoveResult> {
   const exec = opts.exec ?? realClaudeMcpExec;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const r = await exec(["mcp", "remove", "--scope", "user", name], timeoutMs, opts.configDir);
+  const r = await exec(["mcp", "remove", "--scope", "user", name], timeoutMs, opts.configDir, opts.env);
   if (r.timedOut) {
     return { status: "timeout", message: `claude mcp remove timed out after ${timeoutMs}ms`, code: r.code };
   }
@@ -411,7 +450,7 @@ export interface GetResult {
 export async function getMcpServer(name: string, opts: ClaudeMcpCallOptions = {}): Promise<GetResult> {
   const exec = opts.exec ?? realClaudeMcpExec;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const r = await exec(["mcp", "get", name], timeoutMs, opts.configDir);
+  const r = await exec(["mcp", "get", name], timeoutMs, opts.configDir, opts.env);
   if (r.timedOut) {
     return { status: "timeout", raw: "", code: r.code };
   }
@@ -510,7 +549,10 @@ export interface ListResult {
 export async function listMcpServers(opts: ClaudeMcpCallOptions = {}): Promise<ListResult> {
   const exec = opts.exec ?? realClaudeMcpExec;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const r = await exec(["mcp", "list"], timeoutMs, opts.configDir);
+  // `opts.env` is how doctor's registration check keeps this child inside the
+  // reduced probe environment (`src/cli/doctor/claude-mcp.ts`); unset here
+  // means the CLI inherits `process.env`, as every other verb does.
+  const r = await exec(["mcp", "list"], timeoutMs, opts.configDir, opts.env);
   if (r.timedOut) {
     return { status: "timeout", servers: [], message: `claude mcp list timed out after ${timeoutMs}ms` };
   }

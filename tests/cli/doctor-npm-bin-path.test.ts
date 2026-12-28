@@ -71,6 +71,95 @@ describe("checkNpmBinPath", () => {
   });
 });
 
+describe("the environment of the npm prefix -g child", () => {
+  // The child is the ONLY thing here that reaches a foreign environment: a
+  // `harness doctor` run must not hand the operator's credentials to npm.
+  // The projection itself lives in src/probes/probe-env.ts; what these rows
+  // pin is that `checkNpmBinPath` hands its `exec` exactly the allowlist
+  // plus the five names npm reads to answer `prefix -g`, each in whatever
+  // case the parent spells it, and nothing else.
+  const parentEnv = {
+    PATH: "/bin",
+    HOME: "/home/lan",
+    PREFIX: "/prefix",
+    DESTDIR: "/destdir",
+    npm_config_prefix: "/lower-prefix",
+    NPM_CONFIG_USERCONFIG: "/upper-userconfig",
+    NPM_CONFIG_GLOBALCONFIG: "/upper-globalconfig",
+    npm_config_globalconfig: "/lower-globalconfig",
+    ANTHROPIC_API_KEY: "secret",
+    SOLUTION_VERDICT_SIGNING_KEY: "secret",
+    EMPTY_DESTDIR: "",
+    DESTDIR_UNSET: undefined,
+  };
+
+  const cases: Array<{ it: string; name: string; want: string | undefined }> = [
+    { it: "carries PATH and HOME from the allowlist", name: "PATH", want: "/bin" },
+    { it: "carries PREFIX", name: "PREFIX", want: "/prefix" },
+    { it: "carries DESTDIR", name: "DESTDIR", want: "/destdir" },
+    { it: "carries npm_config_prefix in the parent's lowercase spelling", name: "npm_config_prefix", want: "/lower-prefix" },
+    { it: "carries npm_config_userconfig in the parent's uppercase spelling", name: "NPM_CONFIG_USERCONFIG", want: "/upper-userconfig" },
+    { it: "keeps both spellings of npm_config_globalconfig", name: "npm_config_globalconfig", want: "/lower-globalconfig" },
+    { it: "keeps the uppercase spelling too", name: "NPM_CONFIG_GLOBALCONFIG", want: "/upper-globalconfig" },
+    { it: "withholds a credential name", name: "ANTHROPIC_API_KEY", want: undefined },
+    { it: "withholds a signing-key name", name: "SOLUTION_VERDICT_SIGNING_KEY", want: undefined },
+    { it: "withholds a name that only looks like one of the five", name: "EMPTY_DESTDIR", want: undefined },
+    { it: "withholds an undefined entry", name: "DESTDIR_UNSET", want: undefined },
+  ];
+
+  it.each(cases)("$it", async (c) => {
+    let received: NodeJS.ProcessEnv | undefined;
+    await checkNpmBinPath({
+      exec: async (_cmd, _args, env) => {
+        received = env;
+        return { code: 0, stdout: "/usr/local\n", stderr: "" };
+      },
+      parentEnv,
+      pathEnv: "/usr/local/bin",
+    });
+    expect(received?.[c.name]).toBe(c.want);
+  });
+
+  it("hands no other name of the parent to the child", async () => {
+    let received: NodeJS.ProcessEnv | undefined;
+    await checkNpmBinPath({
+      exec: async (_cmd, _args, env) => {
+        received = env;
+        return { code: 0, stdout: "/usr/local\n", stderr: "" };
+      },
+      parentEnv,
+      pathEnv: "/usr/local/bin",
+    });
+    expect(Object.keys(received ?? {}).sort()).toEqual(
+      [
+        "DESTDIR",
+        "HOME",
+        "NPM_CONFIG_GLOBALCONFIG",
+        "NPM_CONFIG_USERCONFIG",
+        "PATH",
+        "PREFIX",
+        "npm_config_globalconfig",
+        "npm_config_prefix",
+      ].sort(),
+    );
+  });
+
+  it("passes a name the parent set to the empty string, as the allowlist does", async () => {
+    let received: NodeJS.ProcessEnv | undefined;
+    await checkNpmBinPath({
+      exec: async (_cmd, _args, env) => {
+        received = env;
+        return { code: 0, stdout: "/usr/local\n", stderr: "" };
+      },
+      parentEnv: { PATH: "/bin", DESTDIR: "", npm_config_userconfig: "" },
+      pathEnv: "/usr/local/bin",
+    });
+    expect(received?.["DESTDIR"]).toBe("");
+    expect(received?.["npm_config_userconfig"]).toBe("");
+    expect(received?.["PREFIX"]).toBeUndefined();
+  });
+});
+
 describe("realNpmExec hermetic spawn guard (task 325ace29 review finding F1)", () => {
   // Direct test on the primitive application: `checkNpmBinPath` defaults
   // `opts.exec` to the module-private `realNpmExec` (src/cli/doctor/

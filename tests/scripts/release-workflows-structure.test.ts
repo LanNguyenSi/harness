@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { compareNumericVersions } from "../../src/io/version-compare.js";
 
 // Pins the structure of the publish chain: the npm publish must wait for the
 // full CI, CI, publish and release must use one resolved commit, the GitHub
@@ -287,6 +288,64 @@ describe("publish-npm.yml", () => {
     for (const step of publish.steps ?? []) {
       expect(step.if, `step ${step.name ?? step.uses}`).toBeUndefined();
     }
+  });
+
+  // The npm that publishes a release is part of what that release was made
+  // with, so it is pinned to one exact version like everything else here: a
+  // range (npm@^11.5.1) lets the registry hand the publish job an npm nobody
+  // ran, after the CI gate already passed. 11.5.1 is the oldest npm with npm
+  // Trusted Publishing (OIDC); node 22 bundles npm 10, hence the upgrade.
+  describe("the npm the publish job installs", () => {
+    const globalInstalls = (): Array<{ job: string; step: string; line: string }> => {
+      const out: Array<{ job: string; step: string; line: string }> = [];
+      for (const [jobName, job] of Object.entries(wf.jobs)) {
+        for (const step of job.steps ?? []) {
+          for (const line of (step.run ?? "").split("\n")) {
+            if (/npm (install|i) -g/.test(line)) {
+              out.push({
+                job: jobName,
+                step: step.name ?? step.uses ?? "(unnamed)",
+                line: line.trim(),
+              });
+            }
+          }
+        }
+      }
+      return out;
+    };
+
+    it("every global npm install in the workflow names one package at one exact version", () => {
+      const installs = globalInstalls();
+      expect(installs.length).toBeGreaterThan(0);
+      for (const { job, step, line } of installs) {
+        const where = `job ${job} step ${step}`;
+        const specs = [...line.matchAll(/npm (?:install|i) -g\s+(\S+)/g)].map((m) => m[1]);
+        expect(specs, where).toHaveLength(1);
+        // `name@1.2.3` only: a bare name, a range (^11.5.1, >=11, 11.x) or a
+        // dist-tag (latest, next) all leave the installed version to the
+        // registry's answer at publish time.
+        expect(specs[0], `${where}: ${specs[0]}`).toMatch(
+          /^(@[^/@\s]+\/)?[^/@\s]+@\d+\.\d+\.\d+$/,
+        );
+      }
+    });
+
+    it("installs one exact npm at or above the Trusted-Publishing floor and prints what it got", () => {
+      const steps = (publish.steps ?? []).filter((s) => (s.run ?? "").includes("npm install -g"));
+      expect(steps.map((s) => s.name)).toEqual(["Upgrade npm for trusted publishing"]);
+      const run = steps[0]?.run ?? "";
+      const pins = run.match(/npm install -g npm@\d+\.\d+\.\d+/g) ?? [];
+      expect(pins).toHaveLength(1);
+      const version = /npm install -g npm@(\d+\.\d+\.\d+)/.exec(run)?.[1] ?? "";
+      expect(
+        compareNumericVersions(version, "11.5.1"),
+        `npm ${version} must be able to do Trusted Publishing`,
+      ).toBeGreaterThanOrEqual(0);
+      // The log names the npm that published, so a published artefact can be
+      // traced to it.
+      expect(run.indexOf("npm install -g npm@")).toBeLessThan(run.indexOf("npm --version"));
+      expect(run).toContain("npm --version");
+    });
   });
 
   // Prerelease dist-tag derivation: npm >= 11.5.1 refuses a prerelease

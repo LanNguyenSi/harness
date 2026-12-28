@@ -2032,8 +2032,9 @@ describe("interactive wizard — dependency install", () => {
     expect(result.profile).toBe("solo");
     expect(spawnCalls).toHaveLength(1);
     expect(spawnCalls[0]?.slice(0, 2)).toEqual(["i", "-g"]);
-    // The one missing solo package must show up in the install args.
-    expect(spawnCalls[0]).toContain("@lannguyensi/memory-router");
+    // The one missing solo package must show up in the install args, with
+    // its pinned version: the wizard installs exactly what it names.
+    expect(spawnCalls[0]).toContain("@lannguyensi/memory-router@0.10.0");
     expect(spawnCalls[0]).toHaveLength(3);
     expect(cap.stderr()).toMatch(/Installed 1 package\(s\) successfully/);
   });
@@ -2066,6 +2067,14 @@ describe("interactive wizard — dependency install", () => {
     fs.mkdirSync(path.join(tmpHome, ".claude"));
     const cap = captureStreams();
     let spawned = false;
+    // The install offer is recorded, not just answered: the version the
+    // operator is asked to approve is the version that would install.
+    const confirmMessages: string[] = [];
+    const base = mockPrompts({
+      select: ["solo"],
+      input: ["~/.claude/projects/{project}/memory"],
+      confirm: [false],
+    });
     const result = await runInteractive({
       homeDir: tmpHome,
       dependencyPathEnv: "/nonexistent-bin-dir-for-tests",
@@ -2073,20 +2082,25 @@ describe("interactive wizard — dependency install", () => {
         spawned = true;
         return { code: 0, stderr: "" };
       },
-      prompts: mockPrompts({
-        select: ["solo"],
-        input: ["~/.claude/projects/{project}/memory"],
-        confirm: [
-          false, // decline install
-        ],
-      }),
+      prompts: {
+        ...base,
+        confirm: (async (opts: { message: string }) => {
+          confirmMessages.push(opts.message);
+          return false;
+        }) as InteractivePrompts["confirm"],
+      },
       stdout: cap.out,
       stderr: cap.err,
     });
     expect(result.aborted).toBe(true);
     expect(spawned).toBe(false);
     expect(cap.stderr()).toMatch(/dependencies missing and install declined/);
-    expect(cap.stderr()).toMatch(/To install manually: npm i -g/);
+    expect(confirmMessages.some((m) => m.includes("npm i -g @lannguyensi/memory-router@0.10.0"))).toBe(
+      true,
+    );
+    expect(cap.stderr()).toMatch(
+      /To install manually: npm i -g @lannguyensi\/memory-router@0\.10\.0/,
+    );
     expect(fs.existsSync(path.join(tmpHome, ".harness", "harness.yaml"))).toBe(false);
   });
 });

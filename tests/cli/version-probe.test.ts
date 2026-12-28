@@ -10,6 +10,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultVersionProbe } from "../../src/cli/index.js";
+import { VERSION_PROBE_PROGRAM_NOT_FOUND } from "../../src/probes/version-probe.js";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -78,13 +79,34 @@ describe("defaultVersionProbe", () => {
     expect(out).toBe(c.want);
   });
 
-  it("answers at once for a command that cannot be started", async () => {
+  it("answers at once for a program that does not exist, and tells that from a command spawn refuses", async () => {
     const start = Date.now();
-    expect(await defaultVersionProbe(["definitely-not-a-real-version-bin"])).toBeNull();
-    // An argv `spawn` itself refuses is a failed probe too, not a throw.
+    // A program that is simply not there is a missing install, not a probe
+    // problem: that is the answer the doctor lines render as "not found".
+    expect(await defaultVersionProbe(["definitely-not-a-real-version-bin"])).toBe(
+      VERSION_PROBE_PROGRAM_NOT_FOUND,
+    );
+    expect(await defaultVersionProbe(["/nonexistent-dir-for-harness-tests/bin"])).toBe(
+      VERSION_PROBE_PROGRAM_NOT_FOUND,
+    );
+    // An argv `spawn` itself refuses is a failed probe, not a throw and not a
+    // statement about whether the program exists.
     expect(await defaultVersionProbe(["\0"])).toBeNull();
     expect(Date.now() - start).toBeLessThan(1500);
   });
+
+  // A missing program reached through a shell answers with exit 127, which
+  // carries no more information than any other non-zero exit of that shell:
+  // it stays a plain failed probe, so the doctor line keeps its
+  // reduced-environment sentence.
+  it.skipIf(process.platform === "win32")(
+    "answers null when a shell cannot find the program inside it",
+    async () => {
+      expect(
+        await defaultVersionProbe(["/bin/sh", "-c", "definitely-not-a-real-version-bin --version"]),
+      ).toBeNull();
+    },
+  );
 
   const LIMIT = 64 * 1024;
   const writes = (count: number, char = "v") => `process.stdout.write("${char}".repeat(${count}))`;

@@ -1,12 +1,15 @@
 import { Command } from "commander";
 import { startProbeChild, within, type ProbeChild } from "../probes/probe-child.js";
 import { buildProbeEnv } from "../probes/probe-env.js";
+import { VERSION_PROBE_PROGRAM_NOT_FOUND, type VersionProbeResult } from "../probes/version-probe.js";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
 import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
 // Production version probe for `harness doctor`: one version command with a
-// 5s limit and at most 64 KiB of output; `null` when it fails. Tests inject
-// their own probe; the CLI entrypoint wires this default.
+// 5s limit and at most 64 KiB of output;
+// `VERSION_PROBE_PROGRAM_NOT_FOUND` when the command's program is not there
+// and `null` for every other failure (`src/probes/version-probe.ts`). Tests
+// inject their own probe; the CLI entrypoint wires this default.
 //
 // The child gets the projected probe environment (`src/probes/probe-env.ts`),
 // the same projection the MCP health probe uses; a version command has no
@@ -19,7 +22,7 @@ import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
 
-export async function defaultVersionProbe(cmd: readonly string[]): Promise<string | null> {
+export async function defaultVersionProbe(cmd: readonly string[]): Promise<VersionProbeResult> {
   const [exe, ...args] = cmd;
   if (exe === undefined) return null;
   let child: ProbeChild;
@@ -36,6 +39,14 @@ export async function defaultVersionProbe(cmd: readonly string[]): Promise<strin
   }
   const exit = await within(VERSION_PROBE_TIMEOUT_MS, child.exited);
   await child.end();
+  // `spawn` refused to start the program (ENOENT: nothing of that name
+  // exists) — a missing install, told apart from every other failure, which
+  // stays `null`. `spawn` reports it as an error event with no pid, never as
+  // an exit; a command that reaches a shell and fails there exits 127 and
+  // stays `null`.
+  if (exit?.kind === "spawn-error") {
+    return exit.error.code === "ENOENT" ? VERSION_PROBE_PROGRAM_NOT_FOUND : null;
+  }
   if (exit?.kind !== "exit" || exit.code !== 0) return null;
   // Empty once the output went over the limit, so that fails too.
   return child.stdoutText().trim() || null;

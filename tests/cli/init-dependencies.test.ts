@@ -11,6 +11,7 @@ import {
   installPackagesGlobally,
 } from "../../src/cli/init/dependencies.js";
 import { HermeticSpawnViolationError } from "../../src/runtime/hermetic-spawn-guard.js";
+import { NUMERIC_VERSION_PATTERN, compareNumericVersions } from "../../src/io/version-compare.js";
 let tmpBin: string;
 
 beforeEach(() => {
@@ -63,19 +64,30 @@ describe("checkDependencies — PATH resolution", () => {
   it("reports all-missing when PATH has no relevant binaries", () => {
     const result = checkDependencies("solo", { pathEnv: tmpBin });
     expect(result.statuses.every((s) => !s.installed)).toBe(true);
-    expect(result.missingPackages).toContain("@lannguyensi/memory-router");
+    // The entry a missing dep leaves is the pinned spec, ready for `npm i -g`.
+    expect(result.missingPackages).toContain("@lannguyensi/memory-router@0.10.0");
   });
 
   it("dedupes missingPackages when several binaries share one npm package", () => {
     const result = checkDependencyList(
       [
-        { binary: "shared-pkg-bin-a", npmPackage: "@example/shared-pkg", description: "a" },
-        { binary: "shared-pkg-bin-b", npmPackage: "@example/shared-pkg", description: "b" },
+        {
+          binary: "shared-pkg-bin-a",
+          npmPackage: "@example/shared-pkg",
+          version: "1.2.3",
+          description: "a",
+        },
+        {
+          binary: "shared-pkg-bin-b",
+          npmPackage: "@example/shared-pkg",
+          version: "1.2.3",
+          description: "b",
+        },
       ],
       { pathEnv: tmpBin },
     );
     expect(result.statuses.every((s) => !s.installed)).toBe(true);
-    expect(result.missingPackages).toEqual(["@example/shared-pkg"]);
+    expect(result.missingPackages).toEqual(["@example/shared-pkg@1.2.3"]);
   });
 
   it("flags a present binary as installed and removes its package from the missing list", () => {
@@ -84,8 +96,47 @@ describe("checkDependencies — PATH resolution", () => {
     const mr = result.statuses.find((s) => s.dep.binary === "memory-router-user-prompt-submit");
     expect(mr?.installed).toBe(true);
     expect(mr?.resolvedPath).toBe(path.join(tmpBin, "memory-router-user-prompt-submit"));
-    expect(result.missingPackages).not.toContain("@lannguyensi/memory-router");
+    // A tool found on PATH is not touched: no spec for it, whatever version
+    // it happens to be.
+    expect(result.missingPackages).not.toContain("@lannguyensi/memory-router@0.10.0");
   });
+});
+
+// Every installable dependency carries one exact version, the version the
+// wizard installs. A range here would make the wizard's result depend on
+// what the registry happened to hold that day; a pin below the manifest's
+// `min_version` floor would write a manifest that fails its own doctor run.
+describe("the install pins", () => {
+  const pinned = [
+    ...dependenciesForProfile("solo"),
+    ...dependenciesForProfile("team"),
+    ...dependenciesForProfile("full"),
+    ...dependenciesForCustom({ packs: [], mcps: ["codebase-oracle"], memoryDir: "m" }),
+  ];
+
+  it("covers every installable dependency of every profile", () => {
+    expect([...new Set(pinned.map((d) => `${d.npmPackage}@${d.version}`))].sort()).toEqual([
+      "@agent-tasks/mcp-bridge@0.12.0",
+      "@lannguyensi/codebase-oracle@0.14.1",
+      "@lannguyensi/grounding-mcp@0.15.1",
+      "@lannguyensi/memory-router@0.10.0",
+    ]);
+  });
+
+  it.each(pinned.map((dep) => [dep.npmPackage, dep] as const))(
+    "%s names one exact version, not below its floor",
+    (_npmPackage, dep) => {
+      expect(NUMERIC_VERSION_PATTERN.test(dep.version), `${dep.npmPackage}@${dep.version}`).toBe(
+        true,
+      );
+      if (dep.minVersion !== undefined) {
+        expect(
+          compareNumericVersions(dep.version, dep.minVersion),
+          `${dep.npmPackage}@${dep.version} vs floor ${dep.minVersion}`,
+        ).toBeGreaterThanOrEqual(0);
+      }
+    },
+  );
 });
 
 describe("formatDependencyTable — rendered surface", () => {
@@ -94,9 +145,9 @@ describe("formatDependencyTable — rendered surface", () => {
     const text = formatDependencyTable("solo", result);
     expect(text).toContain('Profile "solo"');
     expect(text).toContain("✗ memory-router-user-prompt-submit");
-    // minVersion floor is shown in the missing-row arrow target so
-    // operators see the floor without an extra column (agent-tasks/3a536aca).
-    expect(text).toContain("→ @lannguyensi/memory-router@0.3.0+");
+    // The missing row names the exact spec the install will run, so the
+    // table and the `npm i -g` prompt cannot disagree.
+    expect(text).toContain("→ @lannguyensi/memory-router@0.10.0");
   });
 
   it('announces "all present" when nothing is missing', () => {
