@@ -307,7 +307,7 @@ describe("publish-npm.yml", () => {
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => /\bnpm\b/.test(line))
-        .filter((line) => /\s(-[a-zA-Z]*g[a-zA-Z]*|--global|--location)(?=[\s=]|$)/.test(line))
+        .filter((line) => /(^|[\s"'])(-[a-zA-Z]*g[a-zA-Z]*|--global|--location)(?![\w-])/.test(line))
         .filter((line) => !ALLOWED.test(line));
 
     it.each([
@@ -323,6 +323,8 @@ describe("publish-npm.yml", () => {
       { line: "npm add --global other@latest", refused: true },
       { line: "npm install --location=global other@latest", refused: true },
       { line: "npm install \\\n  -g other@latest", refused: true },
+      { line: "(npm install other@latest -g); true", refused: true },
+      { line: 'npm install "-g" other@latest', refused: true },
     ])("the check on `$line`: refused=$refused", ({ line, refused }) => {
       expect(refusedGlobalInstalls(line).length > 0).toBe(refused);
     });
