@@ -5,9 +5,14 @@ import { parseProbedVersion, compareVersionFloor } from "../io/version-compare.j
 import { isValidProjectName } from "../io/project-name.js";
 import type { Manifest } from "../schema/index.js";
 import { VERSION_PROBE_REDUCED_ENV } from "./probe-env.js";
-
-/** Runs one version command: its stdout, or `null` when the probe failed. */
-export type VersionProbe = (cmd: readonly string[]) => string | null | Promise<string | null>;
+import {
+  programNotFoundMessage,
+  programUnstartableMessage,
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+  type VersionProbe,
+  type VersionProbeResult,
+} from "./version-probe.js";
 
 export interface StaleMemory {
   path: string;
@@ -75,9 +80,13 @@ export interface MemoryOptions {
    * Optional probe for the memory router's `min_version` check. Tests
    * inject a deterministic stub; `harness doctor` wires a real
    * spawnSync probe at CLI invocation. Returning `null` is treated as
-   * "version probe failed" and emits a warn line.
+   * "version probe failed" and emits a warn line that names the reduced
+   * environment; `VERSION_PROBE_PROGRAM_NOT_FOUND` emits a warn line that
+   * says the program is not found, and `VERSION_PROBE_PROGRAM_UNSTARTABLE`
+   * one that says it exists but could not be started (missing interpreter);
+   * neither names an environment.
    */
-  versionProbe?: (cmd: readonly string[]) => string | null;
+  versionProbe?: (cmd: readonly string[]) => VersionProbeResult;
 }
 
 function expandHome(p: string, home: string): string {
@@ -305,8 +314,14 @@ function surveyMemory(manifest: Manifest, opts: Omit<MemoryOptions, "versionProb
 function judgeRouterVersion(
   command: readonly string[],
   minVersion: string,
-  stdout: string | null,
+  stdout: VersionProbeResult,
 ): RouterVersionReport {
+  if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
+    return { status: "warn", message: programNotFoundMessage(command) };
+  }
+  if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+    return { status: "warn", message: programUnstartableMessage(command) };
+  }
   if (stdout === null) {
     return {
       status: "warn",

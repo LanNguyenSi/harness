@@ -84,7 +84,12 @@ export type HookVersionReport =
       /**
        * Which outcome the probe hit. Required on `warn`: every
        * warn-producing branch of `checkHookVersion` classifies its
-       * outcome, so there is no warn case without one.
+       * outcome, so there is no warn case without one. `probe_failed`
+       * covers every shape of a command that never answered: its
+       * program is not there, or it is there and its interpreter is not
+       * (the message says which and names no environment), or it ran and
+       * failed (the message names the reduced environment the probe
+       * passes).
        */
       kind: "below_floor" | "probe_failed" | "parse_failed";
       /**

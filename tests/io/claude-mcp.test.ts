@@ -263,6 +263,48 @@ describe("listMcpServers", () => {
   });
 });
 
+// The environment each verb hands the real spawn. `harness doctor` runs its
+// `claude mcp list` inside the reduced probe environment
+// (`src/cli/doctor/claude-mcp.ts`); `add-json` / `remove` / `get` must keep
+// the environment they always inherited, because `ensureMcpServers` aligns
+// them with a registry path through `configDir` and a projection of their own
+// would quietly move that registry. So: what arrives at the spawn is the
+// caller's environment when it gave one, and nothing (inherit) when it did
+// not, for every verb alike.
+describe("the environment each verb hands the spawn", () => {
+  const callerEnv = { PATH: "/bin", CLAUDE_CONFIG_DIR: "/cfg" };
+
+  async function receivedEnv(verb: string, env?: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv | undefined> {
+    let received: NodeJS.ProcessEnv | undefined;
+    const exec: ClaudeMcpExec = async (_args, _timeoutMs, _configDir, e) => {
+      received = e;
+      return ok("");
+    };
+    const opts = { exec, ...(env !== undefined ? { env } : {}) };
+    if (verb === "add-json") await addJsonMcpServer("n", { command: "c" }, opts);
+    else if (verb === "remove") await removeMcpServer("n", opts);
+    else if (verb === "get") await getMcpServer("n", opts);
+    else await listMcpServers(opts);
+    return received;
+  }
+
+  it.each([
+    "add-json",
+    "remove",
+    "get",
+    "list",
+  ])("%s with no environment from the caller hands none to the spawn", async (verb) => {
+    expect(await receivedEnv(verb)).toBeUndefined();
+  });
+
+  it.each(["add-json", "remove", "get", "list"])(
+    "%s hands the caller's environment to the spawn verbatim",
+    async (verb) => {
+      expect(await receivedEnv(verb, callerEnv)).toEqual(callerEnv);
+    },
+  );
+});
+
 describe("realClaudeMcpExec hermetic spawn guard (task 0d80e969)", () => {
   // Direct test on the primitive application: every exported verb here
   // defaults `opts.exec` to the module-private `realClaudeMcpExec`
@@ -394,6 +436,43 @@ describe("realClaudeMcpExec — real spawn CLAUDE_CONFIG_DIR alignment (batch19/
     expect(fs.readFileSync(seenFile, "utf8")).toBe(
       "/parent-process-own-value-should-be-inherited",
     );
+  });
+
+  // `harness doctor`'s `claude mcp list` hands the spawn a complete reduced
+  // environment instead of a `configDir` to graft onto the inherited one,
+  // so that environment is what the child must see: it
+  // wins over `configDir`, and it replaces the parent's environment rather
+  // than being merged into it.
+  it("an explicit env wins over configDir AND over the parent's own value (real spawn, no injected exec)", async () => {
+    process.env.CLAUDE_CONFIG_DIR = "/parent-process-own-value-must-not-leak";
+    const r = await withRealSpawnAllowed(() =>
+      addJsonMcpServer(
+        "real-spawn-test",
+        { command: "bar" },
+        {
+          configDir: path.join(dir, "config-dir-must-not-win"),
+          env: { PATH: process.env.PATH ?? "", CLAUDE_CONFIG_DIR: "/caller-env-wins" },
+        },
+      ),
+    );
+    expect(r.status).toBe("added");
+    expect(fs.readFileSync(seenFile, "utf8")).toBe("/caller-env-wins");
+  });
+
+  it("an explicit env is the whole environment: a name it leaves out is not inherited (real spawn)", async () => {
+    process.env.CLAUDE_CONFIG_DIR = "/parent-process-own-value-must-not-leak";
+    const r = await withRealSpawnAllowed(() =>
+      addJsonMcpServer(
+        "real-spawn-test",
+        { command: "bar" },
+        {
+          configDir: path.join(dir, "config-dir-must-not-win-either"),
+          env: { PATH: process.env.PATH ?? "" },
+        },
+      ),
+    );
+    expect(r.status).toBe("added");
+    expect(fs.readFileSync(seenFile, "utf8")).toBe("\0UNSET\0");
   });
 });
 

@@ -24,6 +24,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Manifest } from "../../schema/index.js";
+import {
+  buildProbeEnvWithNames,
+  CLAUDE_LIST_CHILD_ENV_NAMES,
+  CLAUDE_LIST_FAILED_ENV_HINT,
+} from "../../probes/probe-env.js";
 import { buildDesiredMcpServers } from "../apply/generate-settings.js";
 import {
   listMcpServers,
@@ -86,6 +91,15 @@ export interface BuildClaudeMcpRegistrationOptions {
   shallow?: boolean;
   /** Test-injection knob; production omits this and the real `claude` CLI is spawned. */
   claudeMcpExec?: ClaudeMcpExec;
+  /**
+   * The environment the `claude mcp list` child's environment is PROJECTED
+   * from (see `buildProbeEnvWithNames` in `src/probes/probe-env.ts`): the
+   * allowlist plus `CLAUDE_CONFIG_DIR`, so the list reads the same registry
+   * the operator's shell points at without carrying any other name to the
+   * servers the list starts. Defaults to `process.env`; tests inject a small
+   * fake parent. No production caller sets it.
+   */
+  probeEnv?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -187,9 +201,18 @@ export async function buildClaudeMcpRegistration(
     listStatus = "skipped";
     listMessage = "harness doctor --shallow does not probe live claude CLI registration";
   } else {
-    const listResult = await listMcpServers(
-      opts.claudeMcpExec ? { exec: opts.claudeMcpExec } : {},
-    );
+    // `claude mcp list` starts every registered server, and each of them
+    // inherits this child's environment, so this verb gets the same
+    // projection the probe children get — extended with the one name the
+    // list needs to read the right registry (`CLAUDE_CONFIG_DIR`), kept in
+    // whatever case the parent spells it.
+    const listResult = await listMcpServers({
+      ...(opts.claudeMcpExec !== undefined ? { exec: opts.claudeMcpExec } : {}),
+      env: buildProbeEnvWithNames(
+        CLAUDE_LIST_CHILD_ENV_NAMES,
+        opts.probeEnv !== undefined ? { parentEnv: opts.probeEnv } : {},
+      ),
+    });
     listStatus = listResult.status;
     if (listResult.status === "cli-missing") {
       // Hard constraint from the task spec: CLI missing never counts as
@@ -232,7 +255,7 @@ export async function buildClaudeMcpRegistration(
             entries.push({
               name,
               status: "error",
-              message: found.statusText || "Failed to connect",
+              message: `${found.statusText || "Failed to connect"}; ${CLAUDE_LIST_FAILED_ENV_HINT}`,
             });
             break;
           case "needs-authentication":

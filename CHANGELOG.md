@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-28
+
+### Security
+
+- `harness doctor` now runs `npm prefix -g` and `claude mcp list` with the same reduced environment its probe children get, each extended with the few names that command cannot answer without: `PREFIX`, `DESTDIR`, `npm_config_prefix`, `npm_config_userconfig` and `npm_config_globalconfig` for npm, and `CLAUDE_CONFIG_DIR` for the claude CLI, each in whatever case the parent spells it. Before, both ran with doctor's whole environment, and since `claude mcp list` starts every registered MCP server and hands it its own environment, that handed the operator's shell (credentials included) to servers that were only being asked whether they connect. A server the list reports as failed now says so on its line, with both repair steps: declare what it needs under that server's `env:` in the manifest, and register the server again (`claude mcp remove --scope user <name>`, then `claude mcp add-json --scope user <name> ...`), because the list starts the servers Claude's own registry holds. `claude mcp add-json`, `remove` and `get` keep the environment they inherit (#844, 949d9578, f4438940, 9d89dd7f).
+
+### Fixed
+
+- `harness init --interactive` now installs each missing dependency at one exact version (`name@version`, one pin per package in `src/cli/init/dependencies.ts`, kept current by a Renovate regex manager) and names that same spec in the dependency table, the install prompt, the install command and the "install manually" hint, so what the operator approves is what lands. Before it ran `npm i -g <package>` with no version, and the install answered to whatever the registry served that day. A binary already on `PATH` is still left untouched. The publish job installs one exact npm (`npm@11.21.3`, and it prints the version it uses) instead of `npm@^11.5.1`, so the npm that publishes a release is one CI saw; a structure test refuses any range in a global npm install of that workflow. A version command whose program does not exist is now reported as `version command not found: <command>` on the `tools.cli[]`, `tools.mcp[]`, `hooks[]` and `memory.router` lines, without the sentence about the reduced environment, which is only a candidate cause when the command did run. A version command whose program exists but could not be started because its shebang interpreter is missing (a case that fails the same way as a missing program) is reported as that instead, also without the environment sentence (#844, 949d9578, f4438940, 9d89dd7f).
+
 ## [2.7.0] - 2026-12-27
 
 ### Security

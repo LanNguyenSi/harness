@@ -1,4 +1,25 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>LanNguyenSi/renovate-config"]
+  "extends": ["github>LanNguyenSi/renovate-config"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Keep the wizard's pinned npm dependencies current (src/cli/init/dependencies.ts)",
+      "managerFilePatterns": ["/(^|/)src/cli/init/dependencies\\.ts$/"],
+      "matchStrings": [
+        "npmPackage:\\s*\"(?<depName>[^\"]+)\",[^}]*?version:\\s*\"(?<currentValue>[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep the npm the publish job installs current (.github/workflows/publish-npm.yml)",
+      "managerFilePatterns": ["/(^|/)\\.github/workflows/publish-npm\\.yml$/"],
+      "matchStrings": [
+        "npm install -g npm@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "npm",
+      "datasourceTemplate": "npm"
+    }
+  ]
 }

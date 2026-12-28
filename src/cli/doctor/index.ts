@@ -6,9 +6,15 @@ import { resolveGeneratedDir } from "../../io/generated-dir.js";
 import {
   inspectMemoryAsync,
   projectRejectionWarns,
-  type VersionProbe,
 } from "../../probes/memory.js";
 import { VERSION_PROBE_REDUCED_ENV } from "../../probes/probe-env.js";
+import {
+  programNotFoundMessage,
+  programUnstartableMessage,
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+  type VersionProbe,
+} from "../../probes/version-probe.js";
 import {
   RealMcpProbe,
   probeAll,
@@ -77,7 +83,13 @@ export interface DoctorOptions extends LoaderOptions {
   shallow?: boolean;
   mcpProbe?: McpProbe;
   pathEnv?: string;
-  /** Runs a version command; may answer with the value or a promise of it. */
+  /**
+   * Runs a version command; may answer with the value or a promise of it.
+   * `VERSION_PROBE_PROGRAM_NOT_FOUND` is the answer of a command whose
+   * program is not there, `VERSION_PROBE_PROGRAM_UNSTARTABLE` the answer of
+   * one whose program exists but whose interpreter is not: both lines name
+   * no environment (`src/probes/version-probe.ts`).
+   */
   versionProbe?: VersionProbe;
   now?: Date;
   homeOverride?: string;
@@ -128,11 +140,12 @@ export interface DoctorOptions extends LoaderOptions {
    */
   platform?: NodeJS.Platform;
   /**
-   * Test-injection knob for the MCP health probes' parent environment: the
-   * environment the probe child's environment is PROJECTED from (see
-   * `src/probes/probe-env.ts`). Defaults to `process.env`; tests inject a
-   * small fake parent to pin which names reach the child. No production
-   * caller sets it.
+   * Test-injection knob for the parent environment every child doctor
+   * starts is PROJECTED from: the MCP health probes, the version commands,
+   * the `npm prefix -g` npm-global-bin child and the `claude mcp list`
+   * registration child (see `src/probes/probe-env.ts`). Defaults to
+   * `process.env`; tests inject a small fake parent to pin which names
+   * reach a child. No production caller sets it.
    */
   probeEnv?: NodeJS.ProcessEnv;
 }
@@ -228,6 +241,14 @@ async function checkCli(
     }
     const versionCmd = cli.version_command ?? [resolved, "--version"];
     const stdout = await versionProbe(versionCmd);
+    if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
+      out.push({ name: cli.name, status: "warn", message: programNotFoundMessage(versionCmd) });
+      continue;
+    }
+    if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+      out.push({ name: cli.name, status: "warn", message: programUnstartableMessage(versionCmd) });
+      continue;
+    }
     if (stdout === null) {
       out.push({
         name: cli.name,
@@ -306,6 +327,14 @@ async function checkMcpVersions(
     }
     const versionCmd = mcp.version_command ?? [binary, "--version"];
     const stdout = await versionProbe(versionCmd);
+    if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
+      out.push({ name: mcp.name, status: "warn", message: programNotFoundMessage(versionCmd) });
+      continue;
+    }
+    if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+      out.push({ name: mcp.name, status: "warn", message: programUnstartableMessage(versionCmd) });
+      continue;
+    }
     if (stdout === null) {
       out.push({
         name: mcp.name,
@@ -458,6 +487,22 @@ async function checkHookVersion(
   // re-asserting it.
   if (!hook.min_version || !hook.version_command) return undefined;
   const stdout = await versionProbe(hook.version_command);
+  if (stdout === VERSION_PROBE_PROGRAM_NOT_FOUND) {
+    return {
+      status: "warn",
+      kind: "probe_failed",
+      actualVersion: null,
+      message: programNotFoundMessage(hook.version_command),
+    };
+  }
+  if (stdout === VERSION_PROBE_PROGRAM_UNSTARTABLE) {
+    return {
+      status: "warn",
+      kind: "probe_failed",
+      actualVersion: null,
+      message: programUnstartableMessage(hook.version_command),
+    };
+  }
   if (stdout === null) {
     return {
       status: "warn",
@@ -808,12 +853,15 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // Resolved ahead of the MCP / CLI checks (moved up from its previous
   // spot near the end of this function) so both can use it for the
   // PATH-shadow hint (task 7f8fb4bc). Shallow mode still skips the real
-  // `npm prefix -g` spawn.
+  // `npm prefix -g` spawn; when it runs, the child gets the same projected
+  // environment every other doctor child gets, plus the prefix names npm
+  // needs to answer.
   const npmGlobalBin = opts.shallow
     ? undefined
     : await checkNpmBinPath({
         ...(opts.npmBinExec !== undefined ? { exec: opts.npmBinExec } : {}),
         ...(opts.pathEnv !== undefined ? { pathEnv: opts.pathEnv } : {}),
+        ...(opts.probeEnv !== undefined ? { parentEnv: opts.probeEnv } : {}),
       });
   const npmBinDir = npmGlobalBin && npmGlobalBin.binDir !== "" ? npmGlobalBin.binDir : undefined;
 
@@ -968,6 +1016,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
           shallow: !!opts.shallow,
           ...(opts.claudeMcpExec !== undefined ? { claudeMcpExec: opts.claudeMcpExec } : {}),
           ...(opts.envOverride !== undefined ? { env: opts.envOverride } : {}),
+          ...(opts.probeEnv !== undefined ? { probeEnv: opts.probeEnv } : {}),
         })
       : undefined;
   const manifestSec = manifestSection(manifest, postureWarnings);

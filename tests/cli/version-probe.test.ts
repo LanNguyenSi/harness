@@ -10,6 +10,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultVersionProbe } from "../../src/cli/index.js";
+import {
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+} from "../../src/probes/version-probe.js";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -78,12 +82,119 @@ describe("defaultVersionProbe", () => {
     expect(out).toBe(c.want);
   });
 
-  it("answers at once for a command that cannot be started", async () => {
+  it("answers at once for a program that does not exist, and tells that from a command spawn refuses", async () => {
     const start = Date.now();
-    expect(await defaultVersionProbe(["definitely-not-a-real-version-bin"])).toBeNull();
-    // An argv `spawn` itself refuses is a failed probe too, not a throw.
+    // A program that is simply not there is a missing install, not a probe
+    // problem: that is the answer the doctor lines render as "not found".
+    expect(await defaultVersionProbe(["definitely-not-a-real-version-bin"])).toBe(
+      VERSION_PROBE_PROGRAM_NOT_FOUND,
+    );
+    expect(await defaultVersionProbe(["/nonexistent-dir-for-harness-tests/bin"])).toBe(
+      VERSION_PROBE_PROGRAM_NOT_FOUND,
+    );
+    // An argv `spawn` itself refuses is a failed probe, not a throw and not a
+    // statement about whether the program exists.
     expect(await defaultVersionProbe(["\0"])).toBeNull();
     expect(Date.now() - start).toBeLessThan(1500);
+  });
+
+  // A missing program reached through a shell (`sh -c "no-such-bin --version"`) answers with exit 127, which
+  // carries no more information than any other non-zero exit of that shell:
+  // it stays a plain failed probe, so the doctor line keeps its
+  // reduced-environment sentence.
+  it.skipIf(process.platform === "win32")(
+    "answers null when a shell cannot find the program inside it",
+    async () => {
+      expect(
+        await defaultVersionProbe(["/bin/sh", "-c", "definitely-not-a-real-version-bin --version"]),
+      ).toBeNull();
+    },
+  );
+
+  // ENOENT from `spawn` has two causes, and only one of them is a missing
+  // install: an existing script's shebang names an interpreter that does not
+  // exist. Telling them apart by looking the program up after the failed
+  // start is what lets the doctor line name the real cause; both answers
+  // carry no environment sentence, and every other start failure (EACCES:
+  // the file exists but may not be executed) stays a failed probe that
+  // keeps the sentence.
+  it.skipIf(process.platform === "win32").each([
+    {
+      it: "answers not-found for a program that does not exist",
+      make: false,
+      shebang: "#!/bin/sh",
+      mode: 0o755,
+      onPath: false,
+      want: "not-found",
+    },
+    {
+      it: "answers unstartable for an existing script whose shebang interpreter is missing",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: false,
+      want: "unstartable",
+    },
+    {
+      it: "answers unstartable for the same script found on the PATH the child got",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: true,
+      want: "unstartable",
+    },
+    {
+      it: "answers unstartable for the same script found in the working directory through an empty PATH entry",
+      make: true,
+      shebang: "#!/nonexistent-dir-for-harness-tests/interpreter",
+      mode: 0o755,
+      onPath: true,
+      pathEntry: "",
+      want: "unstartable",
+    },
+    {
+      it: "answers null on win32, where an installed .cmd shim fails to start the same way",
+      make: false,
+      shebang: "#!/bin/sh",
+      mode: 0o755,
+      onPath: false,
+      platform: "win32",
+      want: null,
+    },
+    {
+      it: "answers null for a file that exists but may not be executed (EACCES)",
+      make: true,
+      shebang: "#!/bin/sh",
+      mode: 0o644,
+      onPath: false,
+      want: null,
+    },
+  ])("$it", async (c) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-version-probe-enoent-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const script = path.join(dir, "probe-target");
+    if (c.make) {
+      fs.writeFileSync(script, `${c.shebang}\necho 1.2.3\n`, "utf8");
+      fs.chmodSync(script, c.mode);
+    }
+    if (c.onPath) {
+      const [savedPath, savedCwd] = [process.env.PATH, process.cwd()];
+      cleanups.push(() => {
+        process.env.PATH = savedPath;
+        process.chdir(savedCwd);
+      });
+      process.env.PATH = `${c.pathEntry ?? dir}:${savedPath ?? ""}`;
+      if (c.pathEntry === "") process.chdir(dir);
+    }
+    if (c.platform !== undefined) {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      cleanups.push(() => Object.defineProperty(process, "platform", platform));
+      Object.defineProperty(process, "platform", { ...platform, value: c.platform });
+    }
+    const out = await defaultVersionProbe([c.onPath ? "probe-target" : script]);
+    if (c.want === "not-found") expect(out).toBe(VERSION_PROBE_PROGRAM_NOT_FOUND);
+    else if (c.want === "unstartable") expect(out).toBe(VERSION_PROBE_PROGRAM_UNSTARTABLE);
+    else expect(out).toBeNull();
   });
 
   const LIMIT = 64 * 1024;
