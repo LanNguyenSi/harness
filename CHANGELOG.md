@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-28
+
 ### Security
 
 - `harness doctor` now runs `npm prefix -g` and `claude mcp list` with the same reduced environment its probe children get, each extended with the few names that command cannot answer without: `PREFIX`, `DESTDIR`, `npm_config_prefix`, `npm_config_userconfig` and `npm_config_globalconfig` for npm, and `CLAUDE_CONFIG_DIR` for the claude CLI, each in whatever case the parent spells it. Before, both ran with doctor's whole environment, and since `claude mcp list` starts every registered MCP server and hands it its own environment, that handed the operator's shell (credentials included) to servers that were only being asked whether they connect. A server the list reports as failed now says so on its line, with both repair steps: declare what it needs under that server's `env:` in the manifest, and register the server again (`claude mcp remove --scope user <name>`, then `claude mcp add-json --scope user <name> ...`), because the list starts the servers Claude's own registry holds. `claude mcp add-json`, `remove` and `get` keep the environment they inherit (#844, 949d9578, f4438940, 9d89dd7f).
