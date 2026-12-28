@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { compareNumericVersions } from "../../src/io/version-compare.js";
 
 // Pins the structure of the publish chain: the npm publish must wait for the
 // full CI, CI, publish and release must use one resolved commit, the GitHub
@@ -287,6 +288,70 @@ describe("publish-npm.yml", () => {
     for (const step of publish.steps ?? []) {
       expect(step.if, `step ${step.name ?? step.uses}`).toBeUndefined();
     }
+  });
+
+  // The npm that publishes a release is part of what that release was made
+  // with, so it is pinned to one exact version like everything else here: a
+  // range (npm@^11.5.1) lets the registry hand the publish job an npm nobody
+  // ran, after the CI gate already passed. 11.5.1 is the oldest npm with npm
+  // Trusted Publishing (OIDC); node 22 bundles npm 10, hence the upgrade.
+  describe("the npm the publish job installs", () => {
+    // One form is allowed and every other line that puts npm and a global
+    // flag together is refused, whatever it installs. That way a second
+    // command on the line, a second package, another alias or another flag
+    // order needs no parser that knows it.
+    const ALLOWED = /^npm install -g npm@\d+\.\d+\.\d+ --no-audit --no-fund$/;
+    const refusedGlobalInstalls = (run: string): string[] =>
+      run
+        .replace(/\\\n/g, " ")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /\bnpm\b/.test(line))
+        .filter((line) => /(^|[\s"'])(-[a-zA-Z]*g[a-zA-Z]*|--global|--location)(?![\w-])/.test(line))
+        .filter((line) => !ALLOWED.test(line));
+
+    it.each([
+      { line: "npm install -g npm@11.21.3 --no-audit --no-fund", refused: false },
+      { line: "npm ci --no-audit --no-fund", refused: false },
+      { line: "npm install -g npm@^11.5.1 --no-audit --no-fund", refused: true },
+      { line: "npm install -g npm@latest --no-audit --no-fund", refused: true },
+      { line: "npm install -g npm@11.21.3 other@^2.0.0 --no-audit --no-fund", refused: true },
+      { line: "npm ci && npm install -g other@latest", refused: true },
+      { line: "npm install -g npm@11.21.3 --no-audit --no-fund && npm i -g other", refused: true },
+      { line: "npm -g install npm@^11.5.1", refused: true },
+      { line: "npm in --no-audit -fg other@latest", refused: true },
+      { line: "npm add --global other@latest", refused: true },
+      { line: "npm install --location=global other@latest", refused: true },
+      { line: "npm install \\\n  -g other@latest", refused: true },
+      { line: "(npm install other@latest -g); true", refused: true },
+      { line: 'npm install "-g" other@latest', refused: true },
+    ])("the check on `$line`: refused=$refused", ({ line, refused }) => {
+      expect(refusedGlobalInstalls(line).length > 0).toBe(refused);
+    });
+
+    it("the workflow holds no global npm install but the one of an exact npm", () => {
+      const found = Object.entries(wf.jobs).flatMap(([name, job]) =>
+        (job.steps ?? []).flatMap((step) => refusedGlobalInstalls(step.run ?? "").map((line) => `${name}: ${line}`)),
+      );
+      expect(found).toEqual([]);
+    });
+
+    it("installs one exact npm at or above the Trusted-Publishing floor and prints what it got", () => {
+      const steps = (publish.steps ?? []).filter((s) => (s.run ?? "").includes("npm install -g"));
+      expect(steps.map((s) => s.name)).toEqual(["Upgrade npm for trusted publishing"]);
+      const run = steps[0]?.run ?? "";
+      const pins = run.match(/npm install -g npm@\d+\.\d+\.\d+/g) ?? [];
+      expect(pins).toHaveLength(1);
+      const version = /npm install -g npm@(\d+\.\d+\.\d+)/.exec(run)?.[1] ?? "";
+      expect(
+        compareNumericVersions(version, "11.5.1"),
+        `npm ${version} must be able to do Trusted Publishing`,
+      ).toBeGreaterThanOrEqual(0);
+      // The log names the npm that published, so a published artefact can be
+      // traced to it.
+      expect(run.indexOf("npm install -g npm@")).toBeLessThan(run.indexOf("npm --version"));
+      expect(run).toContain("npm --version");
+    });
   });
 
   // Prerelease dist-tag derivation: npm >= 11.5.1 refuses a prerelease

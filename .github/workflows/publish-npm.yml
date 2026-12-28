@@ -198,7 +198,15 @@ jobs:
         # (permissions.id-token: write on this job) matched against the package's
         # Trusted Publisher entry on npmjs.com (repo LanNguyenSi/harness,
         # workflow publish-npm.yml) — no NPM_TOKEN secret involved.
-        run: npm install -g npm@^11.5.1 --no-audit --no-fund
+        # One exact version, no range: a range lets the registry move the
+        # publisher under the release, so a version that passed CI can be
+        # published by an npm nobody tested. Renovate's regex manager for this
+        # file keeps the pin current; the structure test in
+        # tests/scripts/release-workflows-structure.test.ts refuses any range
+        # in any `npm install -g` here and refuses a pin below 11.5.1.
+        run: |
+          npm install -g npm@11.21.3 --no-audit --no-fund
+          npm --version
 
       - name: Publish
         env:

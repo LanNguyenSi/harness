@@ -32,21 +32,37 @@ import type { CustomSelection } from "./composer.js";
  * we list them all so that a partial install still reads as "complete"
  * for whichever binaries we depend on.
  *
- * `minVersion` is informational only today (rendered in the wizard's
- * dependency table next to the package name) so operators see the
- * floor a feature depends on. The wizard does NOT yet probe the
- * installed bin's version, so a stale install proceeds silently;
- * upgrade hint is on the operator. Adding actual enforcement is a
- * separate task (mirrors the MCP `min_version` doctor probe pattern
- * already wired in FULL_TEMPLATE for MCP entries).
+ * `version` is the EXACT version the wizard installs: the install command,
+ * the prompt that offers it and the manual-install hint all name
+ * `npmPackage@version`, so two operators on two different days get the same
+ * binary. Renovate keeps each pin current (the regex managers in
+ * `renovate.json` read this file); nothing in the wizard resolves a range.
+ *
+ * `minVersion` is the floor the manifest declares for the same binary (the
+ * `min_version` `harness doctor` enforces). Nothing renders it: the wizard
+ * installs `version` and never asks about the floor; it is here so a test
+ * can keep the pin and the floor of FULL_TEMPLATE (and `minVersion` itself,
+ * where a floor exists) in one place. `version` must never be below it; a
+ * test over `PROFILE_DEPENDENCIES` pins that.
  */
 export interface ProfileDependency {
   binary: string;
   npmPackage: string;
+  /** Exact version installed as `npmPackage@version`. Never below `minVersion`. */
+  version: string;
   /** Short label rendered in the wizard's dependency table. */
   description: string;
-  /** Optional floor, displayed as `pkg@x.y.z+`. Informational only. */
+  /** The manifest's `min_version` floor for this binary, where it declares one. Not rendered. */
   minVersion?: string;
+}
+
+/**
+ * The one place a dependency's npm spec is assembled: `npm i -g` gets it,
+ * the prompt names it, and the manual hint prints it, so the version the
+ * operator approves is the version that installs.
+ */
+function dependencySpec(dep: ProfileDependency): string {
+  return `${dep.npmPackage}@${dep.version}`;
 }
 
 export const PROFILE_DEPENDENCIES: Record<Exclude<ProfileChoice, "custom">, ProfileDependency[]> = {
@@ -55,8 +71,9 @@ export const PROFILE_DEPENDENCIES: Record<Exclude<ProfileChoice, "custom">, Prof
       binary: "memory-router-user-prompt-submit",
       npmPackage: "@lannguyensi/memory-router",
       description: "memory router (UserPromptSubmit hook)",
-      // Mirrors the FULL_TEMPLATE memory.router min_version floor (the
+      // Not below the FULL_TEMPLATE memory.router min_version floor (the
       // `--version` short-circuit harness doctor expects landed in 0.3.0).
+      version: "0.10.0",
       minVersion: "0.3.0",
     },
   ],
@@ -66,11 +83,21 @@ export const PROFILE_DEPENDENCIES: Record<Exclude<ProfileChoice, "custom">, Prof
       binary: "agent-tasks-mcp-bridge",
       npmPackage: "@agent-tasks/mcp-bridge",
       description: "agent-tasks MCP bridge",
+      // Not below the FULL_TEMPLATE tools.mcp[agent-tasks] min_version
+      // floor (the `--version` short-circuit harness doctor expects landed
+      // in 0.6.0).
+      version: "0.12.0",
+      minVersion: "0.6.0",
     },
     {
       binary: "grounding-mcp",
       npmPackage: "@lannguyensi/grounding-mcp",
       description: "grounding-mcp MCP server",
+      // Not below the FULL_TEMPLATE tools.mcp[grounding-mcp] min_version
+      // floor (the `--version` short-circuit harness doctor expects landed
+      // in 0.2.0).
+      version: "0.15.1",
+      minVersion: "0.2.0",
     },
   ],
   // Full inherits everything from Solo + Team and adds no extra
@@ -115,6 +142,7 @@ export interface DependencyStatus {
 
 export interface DependencyCheckResult {
   statuses: DependencyStatus[];
+  /** The pinned specs (`name@version`) still missing, ready for `npm i -g`. */
   missingPackages: string[];
 }
 
@@ -147,8 +175,9 @@ export interface CheckOptions {
 /**
  * For a given profile, resolve which dependencies are already on PATH
  * and which npm packages need installing. The returned `missingPackages`
- * list is de-duplicated and ready to splice into a single
- * `npm i -g <pkg1> <pkg2>` call.
+ * entries are `name@version` specs, de-duplicated and ready to splice
+ * into a single `npm i -g <spec1> <spec2>` call. A binary already on PATH
+ * is never touched, whatever version it is.
  */
 export function checkDependencies(
   profile: Exclude<ProfileChoice, "custom">,
@@ -176,7 +205,7 @@ export function checkDependencyList(
       statuses.push({ dep, installed: true, resolvedPath: resolved });
     } else {
       statuses.push({ dep, installed: false });
-      missingPackages.add(dep.npmPackage);
+      missingPackages.add(dependencySpec(dep));
     }
   }
   return { statuses, missingPackages: [...missingPackages] };
@@ -213,6 +242,7 @@ export function dependenciesForCustom(sel: CustomSelection): ProfileDependency[]
       binary: "codebase-oracle",
       npmPackage: "@lannguyensi/codebase-oracle",
       description: "codebase-oracle MCP server",
+      version: "0.14.1",
     },
   ];
   for (const m of sel.mcps) {
@@ -236,15 +266,10 @@ export function formatDependencyTable(profile: ProfileChoice, result: Dependency
   lines.push(`Profile "${profile}" depends on these binaries:`);
   for (const status of result.statuses) {
     const mark = status.installed ? "✓" : "✗";
-    // minVersion is informational only at this layer (the wizard does
-    // not yet probe the installed bin's version); show it next to the
-    // package name so operators see the floor a feature depends on.
-    const pkgLabel = status.dep.minVersion
-      ? `${status.dep.npmPackage}@${status.dep.minVersion}+`
-      : status.dep.npmPackage;
-    const where = status.installed
-      ? `(already installed)`
-      : `→ ${pkgLabel}`;
+    // The arrow names the exact spec the wizard is about to install, so the
+    // row and the `npm i -g` line cannot disagree. A binary already on PATH
+    // is left alone, so its row names no version.
+    const where = status.installed ? "(already installed)" : `→ ${dependencySpec(status.dep)}`;
     lines.push(`  ${mark} ${status.dep.binary.padEnd(36)} ${where}`);
   }
   if (result.missingPackages.length === 0) {

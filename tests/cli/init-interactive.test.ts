@@ -9,6 +9,7 @@ import {
   type RunInteractiveOptions,
 } from "../../src/cli/init/interactive.js";
 import { HermeticSpawnViolationError } from "../../src/runtime/hermetic-spawn-guard.js";
+import { PROFILE_DEPENDENCIES } from "../../src/cli/init/dependencies.js";
 import { STUB_NPM_BIN_EXEC_WARN } from "../_helpers/npm-bin-exec.js";
 
 // Stub for `npm prefix -g` (task npm-prefix-g-hermeticity-guard/T-004).
@@ -2031,11 +2032,19 @@ describe("interactive wizard — dependency install", () => {
     expect(result.aborted).toBe(false);
     expect(result.profile).toBe("solo");
     expect(spawnCalls).toHaveLength(1);
-    expect(spawnCalls[0]?.slice(0, 2)).toEqual(["i", "-g"]);
-    // The one missing solo package must show up in the install args.
-    expect(spawnCalls[0]).toContain("@lannguyensi/memory-router");
-    expect(spawnCalls[0]).toHaveLength(3);
-    expect(cap.stderr()).toMatch(/Installed 1 package\(s\) successfully/);
+    // The solo chain's pinned specs are exactly the install args, with
+    // their pinned versions: the wizard installs exactly what it names,
+    // and nothing else.
+    expect(spawnCalls[0]).toEqual([
+      "i",
+      "-g",
+      ...PROFILE_DEPENDENCIES.solo.map((d) => `${d.npmPackage}@${d.version}`),
+    ]);
+    expect(cap.stderr()).toMatch(
+      new RegExp(
+        `Installed ${PROFILE_DEPENDENCIES.solo.length} package\\(s\\) successfully`,
+      ),
+    );
   });
 
   it("aborts and does NOT write the manifest when npm install fails", async () => {
@@ -2066,6 +2075,14 @@ describe("interactive wizard — dependency install", () => {
     fs.mkdirSync(path.join(tmpHome, ".claude"));
     const cap = captureStreams();
     let spawned = false;
+    // The install offer is recorded, not just answered: the version the
+    // operator is asked to approve is the version that would install.
+    const confirmMessages: string[] = [];
+    const base = mockPrompts({
+      select: ["solo"],
+      input: ["~/.claude/projects/{project}/memory"],
+      confirm: [false],
+    });
     const result = await runInteractive({
       homeDir: tmpHome,
       dependencyPathEnv: "/nonexistent-bin-dir-for-tests",
@@ -2073,20 +2090,30 @@ describe("interactive wizard — dependency install", () => {
         spawned = true;
         return { code: 0, stderr: "" };
       },
-      prompts: mockPrompts({
-        select: ["solo"],
-        input: ["~/.claude/projects/{project}/memory"],
-        confirm: [
-          false, // decline install
-        ],
-      }),
+      prompts: {
+        ...base,
+        confirm: (async (opts: { message: string }) => {
+          confirmMessages.push(opts.message);
+          return false;
+        }) as InteractivePrompts["confirm"],
+      },
       stdout: cap.out,
       stderr: cap.err,
     });
     expect(result.aborted).toBe(true);
     expect(spawned).toBe(false);
     expect(cap.stderr()).toMatch(/dependencies missing and install declined/);
-    expect(cap.stderr()).toMatch(/To install manually: npm i -g/);
+    // The offer and the manual hint name the same pinned specs as the
+    // declarations, derived here rather than hardcoded.
+    const soloSpecs = PROFILE_DEPENDENCIES.solo.map((d) => `${d.npmPackage}@${d.version}`);
+    expect(soloSpecs.length).toBeGreaterThan(0);
+    for (const spec of soloSpecs) {
+      expect(
+        confirmMessages.some((m) => m.includes(`npm i -g ${spec}`)),
+        `offer names ${spec}`,
+      ).toBe(true);
+      expect(cap.stderr()).toContain(`To install manually: npm i -g ${spec}`);
+    }
     expect(fs.existsSync(path.join(tmpHome, ".harness", "harness.yaml"))).toBe(false);
   });
 });

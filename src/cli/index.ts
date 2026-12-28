@@ -1,12 +1,23 @@
 import { Command } from "commander";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { startProbeChild, within, type ProbeChild } from "../probes/probe-child.js";
 import { buildProbeEnv } from "../probes/probe-env.js";
+import {
+  VERSION_PROBE_PROGRAM_NOT_FOUND,
+  VERSION_PROBE_PROGRAM_UNSTARTABLE,
+  type VersionProbeResult,
+} from "../probes/version-probe.js";
 import { HermeticSpawnViolationError } from "../runtime/hermetic-spawn-guard.js";
 import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
 // Production version probe for `harness doctor`: one version command with a
-// 5s limit and at most 64 KiB of output; `null` when it fails. Tests inject
-// their own probe; the CLI entrypoint wires this default.
+// 5s limit and at most 64 KiB of output;
+// `VERSION_PROBE_PROGRAM_NOT_FOUND` when the command's program is not there,
+// `VERSION_PROBE_PROGRAM_UNSTARTABLE` when it is there but its shebang
+// interpreter is not, and `null` for every other failure
+// (`src/probes/version-probe.ts`). Tests inject their own probe; the CLI
+// entrypoint wires this default.
 //
 // The child gets the projected probe environment (`src/probes/probe-env.ts`),
 // the same projection the MCP health probe uses; a version command has no
@@ -19,15 +30,37 @@ import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
 
-export async function defaultVersionProbe(cmd: readonly string[]): Promise<string | null> {
+/**
+ * Would `spawn` find a program `exe` for a child with `env`, on POSIX: a name
+ * with a slash is the file itself; otherwise every entry of the PATH the
+ * child got is searched, an empty entry being the working directory. This is
+ * the lookup that tells a spawn-time ENOENT between the two causes it has: no
+ * program of that name exists, versus an existing script whose shebang
+ * interpreter does not exist.
+ */
+function spawnFindsProgram(exe: string, env: NodeJS.ProcessEnv): boolean {
+  const usable = (p: string): boolean => {
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (exe.includes("/")) return usable(exe);
+  return (env.PATH ?? "").split(":").some((dir) => usable(path.join(dir || ".", exe)));
+}
+
+export async function defaultVersionProbe(cmd: readonly string[]): Promise<VersionProbeResult> {
   const [exe, ...args] = cmd;
   if (exe === undefined) return null;
+  const env = buildProbeEnv().env;
   let child: ProbeChild;
   try {
     child = startProbeChild({
       exe,
       args,
-      env: buildProbeEnv().env,
+      env,
       kind: "command",
       stdoutLimit: VERSION_PROBE_OUTPUT_BYTES,
     });
@@ -36,6 +69,24 @@ export async function defaultVersionProbe(cmd: readonly string[]): Promise<strin
   }
   const exit = await within(VERSION_PROBE_TIMEOUT_MS, child.exited);
   await child.end();
+  // `spawn` refused to start the program (ENOENT). Two causes answer here,
+  // told apart by a lookup after the fact: no program of that name exists
+  // (`spawn` reported it as an error event with no pid, never as an exit) —
+  // a missing install, `VERSION_PROBE_PROGRAM_NOT_FOUND` — or an existing
+  // script whose shebang interpreter is missing, `VERSION_PROBE_PROGRAM_
+  // UNSTARTABLE`: the program is there, so this is not "not found", and the
+  // interpreter, not the environment, is the finding. Every other failure
+  // stays `null`; a command that reaches a shell and fails there exits 127
+  // and stays `null`.
+  if (exit?.kind === "spawn-error") {
+    if (exit.error.code !== "ENOENT") return null;
+    // On win32 ENOENT also stands for an installed `.cmd` shim, which spawn
+    // does not run without a shell: neither answer below would be known true.
+    if (process.platform === "win32") return null;
+    return spawnFindsProgram(exe, env)
+      ? VERSION_PROBE_PROGRAM_UNSTARTABLE
+      : VERSION_PROBE_PROGRAM_NOT_FOUND;
+  }
   if (exit?.kind !== "exit" || exit.code !== 0) return null;
   // Empty once the output went over the limit, so that fails too.
   return child.stdoutText().trim() || null;

@@ -177,6 +177,17 @@ describe("doctor — claude-code MCP per-server status mapping", () => {
     const byName = new Map((c?.entries ?? []).map((e) => [e.name, e]));
     expect(byName.get("ok-server")?.status).toBe("ok");
     expect(byName.get("failed-server")?.status).toBe("error");
+    // A failed server started through the list inherits the reduced
+    // environment doctor gave the list, so the line says that, names the
+    // place a missing variable is declared, AND the second step: the list
+    // starts servers from Claude's own registry, so the server must be
+    // registered again afterwards to pick the declaration up. The healthy
+    // line says neither.
+    expect(byName.get("failed-server")?.message).toMatch(
+      /reduced environment.*declare what the server needs under that server's `env:`.*claude mcp remove --scope user .*claude mcp add-json --scope user /,
+    );
+    expect(byName.get("ok-server")?.message).toBe("Connected");
+    expect(byName.get("warn-auth-server")?.message).toBe("Needs authentication");
     expect(byName.get("warn-auth-server")?.status).toBe("warn");
     expect(byName.get("missing-server")?.status).toBe("error");
     expect(byName.get("missing-server")?.message).toMatch(/harness init/);
@@ -268,6 +279,101 @@ describe("doctor — claude-code MCP per-server status mapping", () => {
     expect(report.errorCount - baseline.errorCount).toBe(0);
     expect(report.warningCount - baseline.warningCount).toBe(1);
     expect(format(report)).toContain("could not verify claude-code MCP registration");
+  });
+});
+
+// `claude mcp list` starts every registered server and hands each of them
+// the environment of the list itself, so this child must not inherit the
+// operator's shell. One projection for it as for the probe children
+// (`src/probes/probe-env.ts`): the allowlist plus `CLAUDE_CONFIG_DIR`, which
+// is the one extra name the list needs to read the same registry the
+// operator's shell points at.
+describe("doctor — the environment of the claude mcp list child", () => {
+  const cases: Array<{
+    it: string;
+    parentEnv: NodeJS.ProcessEnv;
+    name: string;
+    want: string | undefined;
+  }> = [
+    { it: "carries PATH from the allowlist", parentEnv: { PATH: "/bin", HOME: "/h" }, name: "PATH", want: "/bin" },
+    { it: "carries CLAUDE_CONFIG_DIR", parentEnv: { PATH: "/bin", CLAUDE_CONFIG_DIR: "/cfg" }, name: "CLAUDE_CONFIG_DIR", want: "/cfg" },
+    {
+      it: "carries it in the parent's lowercase spelling too",
+      parentEnv: { PATH: "/bin", claude_config_dir: "/lower-cfg" },
+      name: "claude_config_dir",
+      want: "/lower-cfg",
+    },
+    {
+      it: "withholds a credential name",
+      parentEnv: { PATH: "/bin", CLAUDE_CONFIG_DIR: "/cfg", ANTHROPIC_API_KEY: "secret" },
+      name: "ANTHROPIC_API_KEY",
+      want: undefined,
+    },
+    {
+      it: "runs without CLAUDE_CONFIG_DIR when the parent has none",
+      parentEnv: { PATH: "/bin" },
+      name: "CLAUDE_CONFIG_DIR",
+      want: undefined,
+    },
+    {
+      it: "carries a proxy name from the allowlist",
+      parentEnv: { PATH: "/bin", HTTPS_PROXY: "http://proxy.invalid:3128" },
+      name: "HTTPS_PROXY",
+      want: "http://proxy.invalid:3128",
+    },
+  ];
+
+  it.each(cases)("$it", async (c) => {
+    const home = makeFixture({
+      "harness.yaml": manifestWithMcp(
+        `    - name: alpha\n      command: [/usr/bin/true]\n      enabled: true`,
+      ),
+    });
+    let received: NodeJS.ProcessEnv | undefined;
+    let receivedArgs: string[] = [];
+    await doctor({
+      configPath: path.join(home, "harness.yaml"),
+      homeOverride: home,
+      envOverride: {},
+      probeEnv: c.parentEnv,
+      pathEnv: "",
+      npmBinExec: STUB_NPM_BIN_EXEC,
+      claudeMcpExec: async (args, _timeoutMs, _configDir, env) => {
+        receivedArgs = args;
+        received = env;
+        return { code: 0, stdout: "alpha: /usr/bin/true - ✔ Connected", stderr: "", enoent: false, timedOut: false };
+      },
+    });
+    // Only `claude mcp list` is spawned here; add / remove / get are this
+    // check's siblings and keep their own environment (tests/io/claude-mcp.test.ts).
+    expect(receivedArgs).toEqual(["mcp", "list"]);
+    expect(received?.[c.name]).toBe(c.want);
+  });
+
+  it("hands the list only the allowlist plus CLAUDE_CONFIG_DIR", async () => {
+    const home = makeFixture({
+      "harness.yaml": manifestWithMcp(
+        `    - name: alpha\n      command: [/usr/bin/true]\n      enabled: true`,
+      ),
+    });
+    let received: NodeJS.ProcessEnv | undefined;
+    await doctor({
+      configPath: path.join(home, "harness.yaml"),
+      homeOverride: home,
+      envOverride: {},
+      probeEnv: { PATH: "/bin", HOME: "/h", CLAUDE_CONFIG_DIR: "/cfg", AWS_SECRET_ACCESS_KEY: "s" },
+      pathEnv: "",
+      npmBinExec: STUB_NPM_BIN_EXEC,
+      claudeMcpExec: async (_args, _timeoutMs, _configDir, env) => {
+        received = env;
+        return { code: 0, stdout: "alpha: /usr/bin/true - ✔ Connected", stderr: "", enoent: false, timedOut: false };
+      },
+    });
+    expect(Object.keys(received ?? {}).sort()).toEqual([
+      "CLAUDE_CONFIG_DIR",
+      "HOME",
+      "PATH",
+    ]);
   });
 });
 

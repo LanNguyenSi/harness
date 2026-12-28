@@ -25,6 +25,10 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 
+import {
+  buildProbeEnvWithNames,
+  NPM_PREFIX_CHILD_ENV_NAMES,
+} from "../../probes/probe-env.js";
 import { assertNoRealSpawnInTests } from "../../runtime/hermetic-spawn-guard.js";
 
 export interface NpmBinReport {
@@ -40,7 +44,18 @@ export interface NpmBinReport {
 }
 
 export interface NpmExec {
-  (cmd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  /**
+   * `env` is the environment the real spawn must hand the child: the probe
+   * environment extended with the names `npm` needs to find its prefix
+   * (`NPM_PREFIX_CHILD_ENV_NAMES` in `src/probes/probe-env.ts`). A fake
+   * `exec` is free to ignore it, and a test may record it to pin which
+   * names reach the child.
+   */
+  (cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<{
+    code: number;
+    stdout: string;
+    stderr: string;
+  }>;
 }
 
 /**
@@ -76,7 +91,11 @@ export interface NpmExec {
  * would just be more surface to keep honest. Add it if/when a CLI-level
  * `init` test actually needs one.
  */
-function realNpmExec(cmd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+function realNpmExec(
+  cmd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ code: number; stdout: string; stderr: string }> {
   assertNoRealSpawnInTests(
     `${cmd} ${args.join(" ")}`.trim(),
     "Inject a fake `exec` directly (`CheckNpmBinPathOptions.exec`), or a fake `npmBinExec` if " +
@@ -91,7 +110,7 @@ function realNpmExec(cmd: string, args: string[]): Promise<{ code: number; stdou
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env });
     } catch (err) {
       resolve({ code: 127, stdout: "", stderr: `spawn failed: ${(err as Error).message}` });
       return;
@@ -118,12 +137,35 @@ export interface CheckNpmBinPathOptions {
   exec?: NpmExec;
   /** Override PATH for tests. Defaults to process.env.PATH. */
   pathEnv?: string;
+  /**
+   * The environment the child's is projected from (see
+   * `buildProbeEnvWithNames` in `src/probes/probe-env.ts`). Defaults to
+   * `process.env`; tests inject a small fake parent to pin which names
+   * reach the child. No production caller sets it.
+   */
+  parentEnv?: NodeJS.ProcessEnv;
+}
+
+/**
+ * The environment of the `npm prefix -g` child: the probe allowlist plus the
+ * prefix/userconfig names `npm` reads to answer at all, each in the parent's
+ * own spelling. Nothing else of the operator's environment reaches it.
+ */
+function npmPrefixChildEnv(parentEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return buildProbeEnvWithNames(
+    NPM_PREFIX_CHILD_ENV_NAMES,
+    parentEnv !== undefined ? { parentEnv } : {},
+  );
 }
 
 export async function checkNpmBinPath(opts: CheckNpmBinPathOptions = {}): Promise<NpmBinReport> {
   const exec = opts.exec ?? realNpmExec;
   const pathEnv = opts.pathEnv ?? process.env.PATH ?? "";
-  const { code, stdout, stderr } = await exec("npm", ["prefix", "-g"]);
+  const { code, stdout, stderr } = await exec(
+    "npm",
+    ["prefix", "-g"],
+    npmPrefixChildEnv(opts.parentEnv),
+  );
   if (code !== 0) {
     return {
       status: "unknown",
