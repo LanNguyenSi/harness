@@ -135,10 +135,11 @@ policy_packs:
 ```
 
 The hook reads the manifest at the default location (see `HARNESS_HOME`
-in [`docs/CLI.md`](../CLI.md)); the generated line carries no `--config`.
-If you apply a manifest from another path with `--config`, and the
-default manifest loads without a `merge-guard` entry, the wired hook
-lets a merge run.
+in [`docs/CLI.md`](../CLI.md)); the generated line carries no `--config`
+and no `--project`. If the entry exists only in a manifest you apply
+with `--config`, or only in a `--project` override layer, and the default
+manifest loads without it, the wired hook lets a merge run. Keep the
+entry in the default manifest.
 
 ## Switch it off (operator only)
 
