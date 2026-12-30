@@ -29,6 +29,8 @@ import { HarnessHomeEnvError } from "../runtime/home-dir.js";
 
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const VERSION_PROBE_OUTPUT_BYTES = 64 * 1024;
+/** The `pack hook` verbs that refuse unread arguments themselves. */
+const HOOK_VERBS: ReadonlySet<string> = new Set(["branch-protection", "merge-guard"]);
 
 /**
  * Would `spawn` find a program `exe` for a child with `env`, on POSIX: a name
@@ -168,9 +170,9 @@ export function buildProgram(opts: RunOptions = {}): Command {
     });
 
   program.hook("preAction", (_program, command) => {
-    // The branch-protection hook answers unread arguments itself, with exit 2:
+    // The pack hooks answer unread arguments themselves, with exit 2:
     // an exit 64 from here would let a host run the tool call.
-    if (command.name() === "branch-protection" && command.parent?.name() === "hook") return;
+    if (HOOK_VERBS.has(command.name()) && command.parent?.name() === "hook") return;
     refuseUnreadArguments(command);
   });
 

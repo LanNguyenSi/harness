@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { packAdd, packList, packRemove, packReseed } from "./pack/index.js";
 import { runPackHookBranchProtectionCli } from "./pack/hook-branch-protection.js";
+import { runPackHookMergeGuardCli } from "./pack/hook-merge-guard.js";
 import { HarnessExitError } from "./exit-codes.js";
 import { MANIFEST_FALLBACK, refuseEmptyPathOption } from "./register-gate-group.js";
 
@@ -162,6 +163,27 @@ export function registerPackGroup(
       if (result.exitCode !== 0) {
         throw new HarnessExitError("", result.exitCode);
       }
+    });
+
+  packHookCmd
+    .command("merge-guard")
+    .description(
+      "PreToolUse blocker for shell calls: read tool-event JSON from stdin and refuse a command that merges a " +
+        "pull request past the repository's rules (`gh pr merge --admin`, or a direct call of the merge endpoint " +
+        "through `gh api`). Claude Code gets a JSON deny envelope on stdout; `--runtime codex` exits 2 with the " +
+        "reason on stderr.",
+    )
+    .option("--config <path>", "manifest path (default: ~/.harness/harness.yaml; legacy fallback ~/.claude/harness.yaml)")
+    .option("--project <name>", "apply per-project overrides")
+    .option("--runtime <name>", "block contract: claude-code (default) or codex")
+    .action(async (options: { config?: string; project?: string; runtime?: string }, command: Command) => {
+      const { exitCode } = await runPackHookMergeGuardCli({
+        ...(options.config !== undefined ? { configPath: options.config } : {}),
+        ...(options.project ? { project: options.project } : {}),
+        ...(options.runtime !== undefined ? { runtime: options.runtime } : {}),
+        unreadArguments: command.args,
+      });
+      if (exitCode !== 0) throw new HarnessExitError("", exitCode);
     });
 
   packCmd

@@ -557,8 +557,8 @@ policies: []
 // Every registered command, walked from the program itself, so a command or a
 // path option added later is held to the same two refusals without an edit here.
 describe("CLI program: every command refuses unread arguments and empty path options", () => {
-  // Answers both with its own exit 2 (tests/cli/pack-hook-pipe-delivery.test.ts).
-  const HOOK = "pack hook branch-protection";
+  // They answer both with their own exit 2 (tests/cli/pack-hook-pipe-delivery.test.ts).
+  const HOOKS = ["pack hook branch-protection", "pack hook merge-guard"];
   // Arguments an action insists on that commander does not register as required.
   const NEEDED: Record<string, string[]> = { "add mcp": ["--command", "x"] };
   // The placeholders of the value options that take no path. An option with any
@@ -576,7 +576,7 @@ describe("CLI program: every command refuses unread arguments and empty path opt
   const tree = walk(buildProgram(), []);
   const all = tree.filter((t) => t.command.commands.length === 0);
   const rows = all
-    .filter((l) => l.words.join(" ") !== HOOK)
+    .filter((l) => !HOOKS.includes(l.words.join(" ")))
     .map(({ words, command }) => {
       const name = words.join(" ");
       const required = command.options.filter((o) => o.mandatory).flatMap((o) => [o.long!, "x"]);
@@ -622,9 +622,9 @@ describe("CLI program: every command refuses unread arguments and empty path opt
     return r.stderr;
   }
 
-  it("the hook is in the tree and is the only command left out", () => {
-    expect(all.map((l) => l.words.join(" "))).toContain(HOOK);
-    expect(rows).toHaveLength(all.length - 1);
+  it("the hooks are in the tree and are the only commands left out", () => {
+    expect(all.map((l) => l.words.join(" ")).filter((name) => name.startsWith("pack hook "))).toEqual(HOOKS);
+    expect(rows).toHaveLength(all.length - HOOKS.length);
   });
 
   // The rows below are the commands without subcommands; an action on a group

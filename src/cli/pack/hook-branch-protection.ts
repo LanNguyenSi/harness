@@ -71,17 +71,14 @@ import {
   type PathResolution,
 } from "../../runtime/git-branch.js";
 import { renderAgentFacing } from "../../runtime/agent-facing.js";
-import { boundUtf8 } from "../../runtime/bounded-text.js";
-import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { type Manifest, type PolicyUx } from "../../schema/index.js";
-import { STDIO_DRAIN_TIMEOUT_MS, tolerateClosedStdio } from "../drain-stdio.js";
 import { type LoaderOptions } from "../loader.js";
 import {
   loadManifestOrInjected,
   parseConfigUx,
   pickString,
-  readStdinChecked,
 } from "./hook-bootstrap.js";
+import { openHookGate, type HookGateOptions, type HookGateResult } from "./hook-gate.js";
 
 /**
  * Bound on resolving the paths and on all git calls of one event together,
@@ -91,29 +88,11 @@ import {
  */
 export const GIT_READ_DEADLINE_MS = 3000;
 
-/** The runtimes whose block contract this hook speaks. */
-export const BRANCH_PROTECTION_RUNTIMES = ["claude-code", "codex"] as const;
-
-const CODEX_EXIT_BLOCK = 2;
-
-/** Cap on the listed unread arguments, so the sentences around the list are never cut. */
-const UNREAD_ARGUMENTS_MAX_BYTES = 512;
-
-export interface PackHookBranchProtectionOptions extends LoaderOptions {
-  /** Defaults to process.stdin. */
-  stdin?: NodeJS.ReadableStream;
-  /** Defaults to process.stdout. */
-  stdout?: NodeJS.WritableStream;
-  /** Defaults to process.stderr. */
-  stderr?: NodeJS.WritableStream;
+export interface PackHookBranchProtectionOptions extends LoaderOptions, HookGateOptions {
   /** Override the cwd resolution (test injection). */
   cwd?: string;
   /** Inject a manifest (test). */
   manifest?: Manifest;
-  /** Block contract: `claude-code` (default) or `codex`. */
-  runtime?: string;
-  /** Command-line arguments no option took; any of them refuses with exit 2. */
-  unreadArguments?: readonly string[];
   /** Inject the git runner (test). */
   gitReader?: GitHeadReader;
   /** Bound on one git call in ms (test). */
@@ -124,12 +103,7 @@ export interface PackHookBranchProtectionOptions extends LoaderOptions {
   now?: () => number;
 }
 
-export interface PackHookBranchProtectionResult {
-  exitCode: number;
-  blocked: boolean;
-  /** Diagnostic line emitted to stderr (always, even on allow). */
-  diagnostic: string;
-}
+export type PackHookBranchProtectionResult = HookGateResult;
 
 interface ToolEventLite {
   session_id?: unknown;
@@ -263,67 +237,11 @@ function checkTargets(toolName: string, event: ToolEventLite, cwd: string, res: 
   return { source: "patch", dirs: [...new Set(dirs)] };
 }
 
-type EnvelopeWrite = { delivered: true } | { delivered: false; why: string };
-
-/**
- * Write `text` to `stream` and wait for the write to complete, for at most
- * `timeoutMs`. The write counts as failed when the stream is already closed,
- * when the completion callback carries an error, when the stream emits
- * 'error' during the wait, or when it has closed by the time the wait ends.
- * A wait that ends with the stream still open is a slow reader, not a failed
- * write: the entry point's drain gives the rest of the text its own bounded
- * wait.
- */
-function writeAndAwait(stream: NodeJS.WritableStream, text: string, timeoutMs: number): Promise<EnvelopeWrite> {
-  const closedReason = (): string | undefined => {
-    const s = stream as { destroyed?: boolean; writable?: boolean };
-    return s.destroyed === true || s.writable === false ? "stdout is closed" : undefined;
-  };
-  return new Promise<EnvelopeWrite>((resolve) => {
-    const before = closedReason();
-    if (before !== undefined) {
-      resolve({ delivered: false, why: before });
-      return;
-    }
-    let timer: NodeJS.Timeout | undefined;
-    const onError = (err: Error): void => settle({ delivered: false, why: err.message });
-    const settle = (result: EnvelopeWrite): void => {
-      clearTimeout(timer);
-      stream.removeListener("error", onError);
-      resolve(result);
-    };
-    stream.on("error", onError);
-    timer = setTimeout(() => {
-      const why = closedReason();
-      settle(why === undefined ? { delivered: true } : { delivered: false, why });
-    }, timeoutMs);
-    try {
-      stream.write(text, (err?: Error | null) => {
-        settle(err ? { delivered: false, why: err.message } : { delivered: true });
-      });
-    } catch (err) {
-      settle({ delivered: false, why: err instanceof Error ? err.message : String(err) });
-    }
-  });
-}
-
 /** One judgment of an event: the directories it names, and where each one is walked and asked. */
 interface Judgment {
   targets: (res: PathResolution) => CheckTargets;
   /** The directory the presence walk and git run in for `dir`, or why there is none. */
   at: (dir: string) => { kind: "path"; path: string } | { kind: "error"; detail: string };
-}
-
-function claudeBlockEnvelope(reason: string): string {
-  return JSON.stringify({
-    decision: "block",
-    reason,
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: reason,
-    },
-  });
 }
 
 /** Agent-facing text for a protected branch: the ux block, or the default. */
@@ -357,102 +275,13 @@ export async function runPackHookBranchProtectionCli(
 ): Promise<PackHookBranchProtectionResult> {
   const now = opts.now ?? Date.now;
   const startedAt = now();
-  const stdout = opts.stdout ?? process.stdout;
-  const stderr = opts.stderr ?? process.stderr;
-  // Before the first write of any kind: a reader that has gone makes a write
-  // fail with EPIPE, and the error is emitted while this function is still
-  // awaiting git, so a listener attached only at exit comes too late.
-  // The exit code is the decision's, whatever happens to the pipe.
-  tolerateClosedStdio([stdout, stderr]);
-  const note = (msg: string): void => {
-    stderr.write(`harness pack hook branch-protection: ${msg}\n`);
-  };
-  const allow = (diagnostic: string): PackHookBranchProtectionResult => {
-    note(diagnostic);
-    return { exitCode: 0, blocked: false, diagnostic };
-  };
-
-  const unread = opts.unreadArguments ?? [];
-  if (unread.length > 0) {
-    // Any option may be among the unread arguments, `--runtime` too, so no
-    // runtime's envelope can be chosen: exit 2 is what both read as a block.
-    const list = boundUtf8(escapeControlCharsForDisplay(JSON.stringify(unread)), UNREAD_ARGUMENTS_MAX_BYTES);
-    const diagnostic =
-      `BLOCK: the hook did not read these arguments: ${list.replace("\n", " ")}. ` +
-      `A "--" or a stray word in the hook line causes this, so no tool call is judged and every one is refused. ` +
-      `Ask the operator to correct the hook line.`;
-    note(diagnostic);
-    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
-  }
-
-  const runtime = opts.runtime ?? "claude-code";
-  if (!(BRANCH_PROTECTION_RUNTIMES as readonly string[]).includes(runtime)) {
-    // The value comes from the command line, so the diagnostic is bounded like every other block detail.
-    const diagnostic = boundUtf8(
-      `BLOCK: unknown --runtime ${JSON.stringify(runtime)} (expected ${BRANCH_PROTECTION_RUNTIMES.join(" or ")}); refusing`,
-    );
-    note(diagnostic);
-    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
-  }
-  // An empty path (most often an unset shell variable) would fall back to the
-  // default manifest or the event cwd and judge by something the hook line did
-  // not ask for. Exit 2 under either runtime, never a usage error's 64, which
-  // a host reads as allow.
-  const emptyFlag = opts.configPath === "" ? "--config" : opts.cwd === "" ? "--cwd" : undefined;
-  if (emptyFlag !== undefined) {
-    const diagnostic =
-      `BLOCK: ${emptyFlag} got an empty value (most often an unset shell variable), so no tool call is judged ` +
-      `and every one is refused. Ask the operator to correct the hook line.`;
-    note(diagnostic);
-    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
-  }
-  // Every block flows through here, so the detail and the agent text are cut
-  // to a fixed size once, whatever they embed (a manifest parse error grows
-  // with the manifest). The envelope is built from the cut text with
-  // JSON.stringify, so the cut cannot break the JSON.
-  const block = async (detail: string, agentText: string): Promise<PackHookBranchProtectionResult> => {
-    const diagnostic = boundUtf8(`BLOCK: ${detail}`);
-    const bounded = boundUtf8(agentText);
-    note(diagnostic);
-    if (runtime === "codex") {
-      stderr.write(`${bounded}\n`);
-      return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
-    }
-    const written = await writeAndAwait(stdout, `${claudeBlockEnvelope(bounded)}\n`, STDIO_DRAIN_TIMEOUT_MS);
-    if (written.delivered) return { exitCode: 0, blocked: true, diagnostic };
-    // Exit 0 without the envelope would be read as an allow, so the block
-    // falls back to the exit code both runtimes read as one.
-    try {
-      stderr.write(
-        `harness pack hook branch-protection: the block envelope could not be written to stdout (${written.why}); ` +
-          `exiting ${CODEX_EXIT_BLOCK} so the refusal still counts as a block.\n${bounded}\n`,
-      );
-    } catch {
-      // best effort: stderr may be gone as well; the exit code carries the decision
-    }
-    return { exitCode: CODEX_EXIT_BLOCK, blocked: true, diagnostic };
-  };
-
-  // A read that timed out never received the whole event, so nothing can be
-  // judged: refuse (fail closed).
-  const read = await readStdinChecked(opts.stdin ?? process.stdin);
-  if (read.timedOut) {
-    const reason =
-      `stdin timeout: no complete event arrived and closed on stdin within ${read.idleTimeoutMs} ms, ` +
-      `so branch-protection cannot judge the tool call and refuses it (fail closed). Retry the tool call.`;
-    return await block(reason, reason);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(read.text);
-  } catch {
-    parsed = undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    const detail = "the event on stdin is not a JSON object";
-    return await block(detail, `branch-protection: refusing the tool call: ${detail}, so it cannot be judged.`);
-  }
-  const event = parsed as ToolEventLite;
+  const gate = openHookGate(PACK_NAME, opts);
+  const { stderr, allow, block } = gate;
+  const refused = gate.refuseHookLine({ "--config": opts.configPath, "--cwd": opts.cwd });
+  if (refused !== undefined) return refused;
+  const read = await gate.readEvent();
+  if (read.kind === "refused") return read.result;
+  const event = read.event as ToolEventLite;
 
   const toolName = pickString(event.tool_name, event.tool) ?? "(unknown)";
   const sessionId = pickString(event.session_id) ?? "";

@@ -291,6 +291,22 @@ const GATES: Gate[] = [
         tool_input: { input: `*** Begin Patch\n*** Add File: ${path.join(ctx.cwd, "a.txt")}\n+x\n*** End Patch\n` },
       }),
   },
+  {
+    verb: "merge-guard",
+    pack: "merge-guard",
+    blockExit: 0,
+    reasonOn: "stdout",
+    event: () => JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr merge 5 --admin" } }),
+  },
+  {
+    verb: "merge-guard",
+    name: "merge-guard --runtime codex",
+    extraArgs: ["--runtime", "codex"],
+    pack: "merge-guard",
+    blockExit: 2,
+    reasonOn: "stderr",
+    event: () => JSON.stringify({ tool_name: "shell", tool_input: { command: ["gh", "pr", "merge", "5", "--admin"] } }),
+  },
 ];
 
 function runGate(
@@ -394,6 +410,6 @@ describe("pack hook stdin bound: every PreToolUse gate blocks on a timed-out rea
   }
 
   it("covers every PreToolUse gate verb the pack hook bootstrap reader serves", () => {
-    expect([...new Set(GATES.map((g) => g.verb))].sort()).toEqual(["branch-protection"]);
+    expect([...new Set(GATES.map((g) => g.verb))].sort()).toEqual(["branch-protection", "merge-guard"]);
   });
 });
