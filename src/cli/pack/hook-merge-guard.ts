@@ -9,7 +9,9 @@
 // Fail directions: an event that cannot be read, and a shell call whose command
 // cannot be read, are refused. The manifest is loaded only for a recognised
 // command, to honour `enabled: false`, so an ordinary shell call never depends
-// on it; one that does not load refuses the recognised command.
+// on it; one that does not load refuses the recognised command. The loader's
+// message is not repeated: the agent reads this output, and the message names
+// commands that write a manifest without this pack.
 
 import { findMergeInArgv, findMergeInShellText, type MergeFinding } from "../../runtime/merge-command.js";
 import { expandToolNameAliases } from "../../runtime/tool-name-aliases.js";
@@ -94,11 +96,11 @@ export async function runPackHookMergeGuardCli(opts: PackHookMergeGuardOptions =
   let manifest: Manifest;
   try {
     ({ manifest } = loadManifestOrInjected(opts, opts.manifest));
-  } catch (err) {
-    const detail = `the harness manifest could not be loaded (${(err as Error).message})`;
+  } catch {
+    const detail = "the harness manifest could not be loaded, and the operator has to repair it";
     return await gate.block(
-      `${FOUND[finding]}, and ${detail}; refusing on failsafe`,
-      `merge-guard: refusing this command: ${FOUND[finding]}. Such a merge needs the operator: stop and ask. (Also, ${detail}.)`,
+      `${FOUND[finding]}; ${detail}`,
+      `merge-guard: refusing this command: ${FOUND[finding]}. Such a merge needs the operator: stop and ask. Also, ${detail}.`,
     );
   }
   const pack = manifest.policy_packs.find((p) => p.name === PACK_NAME);

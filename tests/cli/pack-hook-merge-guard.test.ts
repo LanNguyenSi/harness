@@ -12,7 +12,8 @@ import { parseManifest, type Manifest } from "../../src/schema/index.js";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "harness-merge-guard-"));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
-/** A manifest path that does not load. */
+/** Manifest paths that do not load. */
+const MISSING = path.join(scratch, "missing.yaml");
 const BROKEN = path.join(scratch, "broken.yaml");
 fs.writeFileSync(BROKEN, "version: [\n");
 
@@ -98,6 +99,9 @@ const REFUSED: string[] = [
   "gh api -X PUT repos/o/r/pulls/$(gh pr view --json number -q .number)/merge",
   "gh api -X PUT repositories/123/pulls/5/merge",
   `gh api -H 'Accept: x' -q .sha -X PUT ${ENDPOINT}`,
+  `gh api -p x -t x -F a=b -X PUT ${ENDPOINT}`,
+  `gh api --header x --raw-field a=b --jq x --template x --preview x --input x --hostname x --cache 1h -X PUT ${ENDPOINT}`,
+  `gh api -X PUT -- ${ENDPOINT}`,
   // the merge mutation
   "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
   "gh api graphql --raw-field=query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
@@ -113,6 +117,14 @@ const REFUSED: string[] = [
   `(${ADMIN})`,
   `{ ${ADMIN}; }`,
   `if true; then ${ADMIN}; fi`,
+  `if ${ADMIN}; then echo; fi`,
+  `if false; then echo; elif ${ADMIN}; then echo; fi`,
+  `if false; then echo; else ${ADMIN}; fi`,
+  `while ${ADMIN}; do break; done`,
+  `until ${ADMIN}; do break; done`,
+  `coproc ${ADMIN}`,
+  `time { ${ADMIN}; }`,
+  `time -p ! ${ADMIN}`,
   `for n in 1 2; do gh pr merge $n --admin; done`,
   `! ${ADMIN}`,
   `m() { ${ADMIN}; }; m`,
@@ -125,8 +137,11 @@ const REFUSED: string[] = [
   "gh pr merge 5 >out 2>&1 --admin",
   `2>/dev/null ${ADMIN}`,
   "gh pr merge 5 &>out --admin",
+  "gh pr merge 5 >|out --admin",
+  'gh pr merge 5 $"--admin"',
   `echo $((1<<2)); ${ADMIN}`,
   `((x = 1 << 2))\n${ADMIN}`,
+  `((x = 1 + (1 << 2)))\n${ADMIN}`,
   `echo $(a=(case); ${ADMIN})`,
   `echo a#b; ${ADMIN}`,
   `echo # it's a note\n${ADMIN}`,
@@ -136,8 +151,12 @@ const REFUSED: string[] = [
   `echo "\${X:-$(${ADMIN})}"`,
   `echo \${X:-'}'$(${ADMIN})}`,
   `echo \${X:-"}"}; ${ADMIN}; echo "x"`,
+  `echo \${X:-\\"}; ${ADMIN}`,
+  `echo "\${X:-it's}"; ${ADMIN}`,
+  `echo "\${X//'"'/}"; ${ADMIN}`,
   `echo \`${ADMIN}\``,
   `echo "\`${ADMIN}\`"`,
+  `echo "\`bash -c \\"${ADMIN}\\"\`"`,
   `diff <(${ADMIN}) x`,
   "gh pr merge <(echo) --admin",
   `bash -c '${ADMIN}'`,
@@ -145,6 +164,8 @@ const REFUSED: string[] = [
   `/bin/zsh -lc '${ADMIN}'`,
   `bash -euo pipefail -c '${ADMIN}'`,
   `bash --rcfile x -c '${ADMIN}'`,
+  `bash --init-file x -O extglob +o posix -c '${ADMIN}'`,
+  `sh -c "gh \\"pr\\" merge 5 --admin"`,
   `bash -c -- '${ADMIN}'`,
   `bash -c $'echo\\n${ADMIN}'`,
   `eval "${ADMIN}"`,
@@ -154,16 +175,20 @@ const REFUSED: string[] = [
   // assignments and prefixes
   `GH_TOKEN=x A[1]=y ${ADMIN}`,
   `env -i -u HOME A=b ${ADMIN}`,
+  `env -C . ${ADMIN}`,
   `env -S '${ADMIN}'`,
   `env -S'gh pr merge' 5 --admin`,
   `command ${ADMIN}`,
   `exec -a x ${ADMIN}`,
   `nohup ${ADMIN} &`,
   `time -p ${ADMIN}`,
+  `/usr/bin/time -f %e -o out ${ADMIN}`,
   `timeout -k 5 --signal KILL 30 ${ADMIN}`,
   `nice -n 5 ${ADMIN}`,
   `sudo -nu bot -- ${ADMIN}`,
+  `sudo --user bot ${ADMIN}`,
   `echo 5 | xargs -n 1 gh pr merge --admin`,
+  "echo 5 | xargs --max-args 1 -I {} gh pr merge {} --admin",
   `echo 5 | xargs -I{} gh api -X PUT repos/o/r/pulls/{}/merge`,
   // heredocs: the rest of the line, what follows, and what the shell runs in the body
   `cat <<'EOF' && ${ADMIN}\ntext\nEOF`,
@@ -172,6 +197,9 @@ const REFUSED: string[] = [
   `cat <<A <<'B'\na\nA\nb\nB\n${ADMIN}`,
   `cat <<EOF\n$(${ADMIN})\nEOF`,
   `x=$(cat <<'EOF'\ntext\nEOF); ${ADMIN}`,
+  `cat <<EOF\n\\\nEOF\n${ADMIN}`,
+  `cat <<EOF\ntext \\\\\nEOF\n${ADMIN}`,
+  `cat <<'EOF'\ntext \\\nEOF\n${ADMIN}`,
   `cat <<<text\n${ADMIN}`,
   // the shell runs the first line before it meets the open quote
   `${ADMIN}\necho "open`,
@@ -190,6 +218,8 @@ const PASSED: string[] = [
   'gh pr merge 5 --body "--admin"',
   "gh pr merge 5 -b --admin",
   "gh pr merge 5 -t --admin --match-head-commit --admin",
+  "gh pr merge 5 -A --admin -F --admin -R --admin",
+  "gh pr merge 5 --author-email --admin --body-file --admin --subject --admin --repo --admin",
   "gh pr merge 5 -- --admin",
   "gh pr merge 5 # --admin",
   "gh pr --admin merge 5",
@@ -226,6 +256,10 @@ const PASSED: string[] = [
   `cat <<"END X"\n${ADMIN}\nEOF\n${ADMIN}\nEND X`,
   `cat <<'EOF'\nEOFX\n${ADMIN}\nEOF`,
   `cat <<-'EOF'\n\t${ADMIN}\n\tEOF`,
+  `cat <<'EOF'\n\tEOF\n${ADMIN}\nEOF`,
+  `cat <<'EOF'\nEOF)\n${ADMIN}\nEOF`,
+  `cat <<EOF\ntext \\\nEOF\n${ADMIN}\nEOF`,
+  `cat <<EOF\ntext \\\n\\\nEOF\n${ADMIN}\nEOF`,
   `cat <<A <<B\n${ADMIN}\nA\n${ADMIN}\nB`,
   `echo ${ADMIN}`,
   `grep -rn 'gh pr merge --admin' docs`,
@@ -245,6 +279,7 @@ const PASSED: string[] = [
   `echo "open; ${ADMIN}`,
   `echo 'open; ${ADMIN}`,
   `echo $(${ADMIN}`,
+  `echo $(${ADMIN}\necho`,
   `echo \`${ADMIN}`,
   `${ADMIN}; echo "open`,
   // a substitution within the depth that is followed
@@ -261,13 +296,37 @@ describe("merge-guard: the command decides, the same under both runtimes", () =>
     }
   });
 
-  it("tells the agent to ask the operator, and nothing else", async () => {
-    const run = await judge(bash(ADMIN));
-    expect(run.reason).toBe(
-      "merge-guard: refusing this command: it merges a pull request with administrator rights, past the rules of " +
-        "the repository. Such a merge needs the operator: stop and ask.",
-    );
-    expect((await judge(bash(ADMIN), { manifest: manifest(), runtime: "codex" })).reason).toContain(`${run.reason}\n`);
+  const RIGHTS = "it merges a pull request with administrator rights, past the rules of the repository";
+  const DEEP = "it is nested too deep to be judged";
+  const NO_MANIFEST = "the harness manifest could not be loaded, and the operator has to repair it";
+  // Whole texts under both runtimes: the loader's message names commands that
+  // write a manifest without this pack, so nothing of it may reach the agent.
+  it.each<[string, string, PackHookMergeGuardOptions, string, string]>([
+    ["an admin merge", ADMIN, { manifest: manifest() }, RIGHTS, `${RIGHTS}. Such a merge needs the operator: stop and ask.`],
+    [
+      "too deep a command",
+      nest(40, "echo"),
+      { manifest: manifest() },
+      DEEP,
+      `${DEEP}. A merge past the rules of the repository needs the operator.`,
+    ],
+    ...[MISSING, BROKEN].map((configPath): [string, string, PackHookMergeGuardOptions, string, string] => [
+      `an admin merge with ${path.basename(configPath)} as the manifest`,
+      ADMIN,
+      { configPath },
+      `${RIGHTS}; ${NO_MANIFEST}`,
+      `${RIGHTS}. Such a merge needs the operator: stop and ask. Also, ${NO_MANIFEST}.`,
+    ]),
+  ])("%s: names the operator as the only way", async (_name, command, opts, diagnostic, text) => {
+    const line = `harness pack hook merge-guard: BLOCK: ${diagnostic}\n`;
+    const reason = `merge-guard: refusing this command: ${text}`;
+    expect(await judge(bash(command), opts)).toEqual({ verdict: "refused", reason, stderr: line });
+    const codex = `${line}${reason}\n`;
+    expect(await judge(bash(command), { ...opts, runtime: "codex" })).toEqual({
+      verdict: "refused",
+      reason: codex,
+      stderr: codex,
+    });
   });
 
   it("reads a long command in linear time", async () => {
@@ -312,7 +371,6 @@ describe("merge-guard: event shapes", () => {
 describe("merge-guard: fail directions", () => {
   it.each<[Verdict, string, string, PackHookMergeGuardOptions, string]>([
     ["refused", "an event that is not JSON", "{", { manifest: manifest() }, "not a JSON object"],
-    ["refused", "a merge and a manifest that does not load", bash(ADMIN), { configPath: BROKEN }, "could not be loaded"],
     ["passed", "another command and a manifest that does not load", bash("ls"), { configPath: BROKEN }, "allowing"],
     ["passed", "a merge and a disabled pack", bash(ADMIN), { manifest: manifest(false) }, "enabled:false"],
     ["passed", "a merge and no such pack", bash(ADMIN), { manifest: parseManifest({ version: 1 }) }, "not declared"],

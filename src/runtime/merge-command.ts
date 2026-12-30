@@ -352,7 +352,8 @@ class Scanner {
       const c = this.src.charAt(this.pos);
       if (c === "$") this.dollar(inQuotes);
       else if (c === "`") this.backticks(inQuotes);
-      else if (c === "'" && !inQuotes) this.singleQuoted();
+      // In double quotes zsh takes a single quote as text and bash pairs it; `'"'` ends only in bash.
+      else if (c === "'" && (!inQuotes || this.src.startsWith(`'"'`, this.pos))) this.singleQuoted();
       else {
         this.pos += c === "\\" ? 2 : 1;
         if (c === '"') this.quotedText('"');
@@ -389,12 +390,14 @@ class Scanner {
     const start = this.pos;
     let end = src.length;
     this.pos = src.length;
+    /** A backslash joined text of the line before, so this line ends no body. */
+    let joined = false;
     for (let at = start; at < src.length; ) {
       const newline = src.indexOf("\n", at);
       const lineEnd = newline === -1 ? src.length : newline;
       let from = at;
       if (heredoc.stripTabs) while (src.charAt(from) === "\t") from += 1;
-      if (src.startsWith(heredoc.delimiter, from)) {
+      if (!joined && src.startsWith(heredoc.delimiter, from)) {
         const after = from + heredoc.delimiter.length;
         // bash also ends the body at `EOF)` when the bracket closes the substitution.
         if (after === lineEnd || (inSubstitution && src.charAt(after) === ")")) {
@@ -403,6 +406,9 @@ class Scanner {
           break;
         }
       }
+      let backslashes = 0;
+      while (src.charAt(lineEnd - 1 - backslashes) === "\\") backslashes += 1;
+      joined = heredoc.expands && backslashes % 2 === 1 && (joined || lineEnd - at > 1);
       at = lineEnd + 1;
     }
     // A further heredoc of the same line starts behind the delimiter's line end.
@@ -491,6 +497,8 @@ function judge(words: readonly Word[], depth: number): MergeFinding | undefined 
       if (takesNextWord(option, prefix)) i += 1;
     }
     i += prefix.operands ?? 0;
+    // `time` is a reserved word too: `time { command; }`, `time ! command`.
+    if (name === "time") while (LEADING_WORDS.has(text(i))) i += 1;
   }
 }
 
