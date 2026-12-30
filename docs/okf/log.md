@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-30T07:57:12Z, The doctor row of docs/CLI.md names both pack hooks: no claim of the doc rests on that wording. Re-stamped: codex-adapter-parity-gaps.md.
+
 - 2026-12-30T07:39:18Z, merge-guard is a second builtin pack (opt-in): the docs name both pack hooks, their shared block contract, the matchers per runtime and how the operator switches the new gate off, and the claims on the ledger were re-read against both hooks. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md, gate-kill-switch.md.
 
 - 2026-12-30T07:16:17Z, The event read and the block contract of the branch-protection hook moved into a shared module without a change of behaviour, and docs/CLI.md describes the merge-guard hook: the event fields, the matchers and the claims on what the branch-protection hook consults were re-read against the code, none changed. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md.
