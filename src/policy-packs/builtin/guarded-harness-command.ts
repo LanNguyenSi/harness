@@ -104,15 +104,9 @@ function hostWarningText(packs: readonly string[]): string {
 }
 
 /**
- * What apply and doctor say on a host without a POSIX `/bin/sh` when the
- * branch-protection line is the guarded one. The line itself is not changed
- * for that host.
- */
-export const GUARDED_HOOK_HOST_WARNING = hostWarningText(["branch-protection"]);
-
-/**
- * The host warning for `platform` and the guarded packs that are wired, or
- * `null` where `/bin/sh` is expected to exist.
+ * What apply and doctor say on a host without a POSIX `/bin/sh` when a guarded
+ * line is wired, naming its packs; `null` where `/bin/sh` is expected to
+ * exist. The line itself is not changed for that host.
  */
 export function guardedHookHostWarning(platform: NodeJS.Platform, packs: readonly string[]): string | null {
   return platform === "win32" ? hostWarningText(packs) : null;

@@ -13,7 +13,6 @@ import { GENERATED_DIRNAME, apply } from "../../src/cli/apply/index.js";
 import { doctor, format } from "../../src/cli/doctor/index.js";
 import { run } from "../../src/cli/index.js";
 import {
-  GUARDED_HOOK_HOST_WARNING,
   guardedHarnessCommand,
   guardedHookHostWarning,
 } from "../../src/policy-packs/builtin/guarded-harness-command.js";
@@ -53,6 +52,10 @@ function writeManifest(home: string, seed: Seed = {}): string {
   return target;
 }
 
+// The warning of a branch-protection line, spelled out.
+const GUARDED_HOOK_HOST_WARNING =
+  "branch-protection hook line needs a POSIX sh (/bin/sh); on native Windows it may not run and the gate would fail open; run harness under WSL2";
+
 const PACK = [{ name: "branch-protection" }];
 const PACK_OFF = [{ name: "branch-protection", enabled: false }];
 
@@ -63,8 +66,6 @@ function countOf(warnings: string[]): number {
 describe("guardedHookHostWarning", () => {
   it("names the host limit on win32", () => {
     expect(guardedHookHostWarning("win32", ["branch-protection"])).toBe(GUARDED_HOOK_HOST_WARNING);
-    expect(GUARDED_HOOK_HOST_WARNING).toContain("POSIX sh (/bin/sh)");
-    expect(GUARDED_HOOK_HOST_WARNING).toContain("WSL2");
   });
 
   it("is silent on linux, darwin and another unix", () => {
