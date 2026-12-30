@@ -88,8 +88,10 @@ function formatEnvironmentSection(report: DoctorReport): string[] {
   if (!binShown && !harnessShown && host === undefined) return [];
   const out: string[] = ["", "Environment"];
   if (harness !== undefined && harnessShown) out.push(`  ✗ harness binary: ${harness.message}`);
-  if (host !== undefined)
-    out.push(`  ⚠ branch-protection hook host: ${escapeControlCharsForDisplay(host.message)}`);
+  if (host !== undefined) {
+    const label = (host.packs ?? []).join(" and ") || "guarded";
+    out.push(`  ⚠ ${escapeControlCharsForDisplay(label)} hook host: ${escapeControlCharsForDisplay(host.message)}`);
+  }
   if (bin !== undefined && binShown) {
     out.push(
       `  ${bin.status === "error" ? "✗" : "⚠"} npm global bin (${bin.binDir}) is not on PATH`,

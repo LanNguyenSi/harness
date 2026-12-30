@@ -30,6 +30,7 @@ import {
   NPM_PREFIX_CHILD_ENV_NAMES,
 } from "../../probes/probe-env.js";
 import { assertNoRealSpawnInTests } from "../../runtime/hermetic-spawn-guard.js";
+import { guardedOutageText } from "../../policy-packs/builtin/guarded-harness-command.js";
 
 export interface NpmBinReport {
   status: "ok" | "warn" | "error" | "unknown";
@@ -198,8 +199,10 @@ export async function checkNpmBinPath(opts: CheckNpmBinPathOptions = {}): Promis
 }
 
 export interface GuardedHookEscalation {
-  /** A blocking hook wrapped in the missing-binary guard is wired (branch-protection enabled). */
+  /** A blocking hook wrapped in the missing-binary guard is wired (a builtin pack or a hand-written line). */
   guardedHookInstalled: boolean;
+  /** The builtin packs among those hooks, so the consequence names what they block. */
+  guardedPacks?: readonly string[];
   /** `harness` resolves to an executable on the PATH doctor was given. */
   harnessResolves: boolean;
 }
@@ -221,8 +224,6 @@ export function escalateForGuardedHook(
   return {
     ...report,
     status: "error",
-    consequence:
-      "`harness` cannot be found on PATH and the branch-protection hook is installed: " +
-      "edits stay blocked (every Write/Edit is refused) until PATH is fixed.",
+    consequence: `\`harness\` cannot be found on PATH and ${guardedOutageText(ctx.guardedPacks ?? [])}`,
   };
 }

@@ -29,7 +29,7 @@ flowchart LR
     memidx[MEMORY.md indexes]
     lock[harness.lock]
     cc[Claude Code session]
-    bphook["harness pack hook branch-protection<br/>(hook command)"]
+    bphook["harness pack hook branch-protection<br/>or merge-guard (hook command)"]
     memdirs[memory dirs]
     gate["harness gate disable / enable<br/>(operator kill switch)"]
     git[(git)]
@@ -194,7 +194,7 @@ flowchart TD
 
 ## First hour: a real gate
 
-The shipped gate is `branch-protection`: a `PreToolUse` hook that asks
+The recommended gate is `branch-protection`: a `PreToolUse` hook that asks
 git for the branch of the directory each `Write` / `Edit` (or
 `apply_patch` on Codex) call writes into, and refuses when git names a
 protected branch (default: `master`, `main`, `develop`). The `solo`,
@@ -235,6 +235,15 @@ branch-protection pack. The agent-facing reference is
 Full pack reference:
 [`docs/policy-packs/branch-protection.md`](policy-packs/branch-protection.md).
 
+### A second gate: merges past the rules
+
+`harness pack add merge-guard`, then apply again, adds an opt-in gate on
+the shell tools: it refuses `gh pr merge --admin` and a direct call of
+the merge endpoint or mutation through `gh api`, and lets every other
+command run. It guards against a hasty agent, not against a command
+hidden on purpose. See
+[`docs/policy-packs/merge-guard.md`](policy-packs/merge-guard.md).
+
 ## What you should NOT do
 
 - Do not hand-edit anything under `harness.generated/`. The next
@@ -254,7 +263,8 @@ Full pack reference:
 - Do not skip `validate` before committing. The schema catches
   misnamed hooks and bad duration strings before they ship. A
   manifest that does not load fails the branch-protection hook closed:
-  it refuses every edit until the manifest loads again.
+  it refuses every edit until the manifest loads again. merge-guard
+  then refuses the merges it recognises.
 
 ## Switching a gate off (recovery / debug / incident-mode only)
 
@@ -362,7 +372,7 @@ in [`docs/okf/gate-kill-switch.md`](okf/gate-kill-switch.md).
 
 **The gate kill switch is not for routine bypass.** To turn a shipped
 gate off for good, set `policy_packs[].enabled: false` on the pack
-(branch-protection) or remove the hook entry from the manifest, then
+(branch-protection, merge-guard) or remove the hook entry from the manifest, then
 re-apply. Persistent, diff-able, source-controlled.
 
 If you reach for `harness pause` or `harness resume`, those verbs are

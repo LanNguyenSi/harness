@@ -19,6 +19,7 @@ sources:
   - src/cli/doctor/hook-liveness.ts
   - src/cli/apply/generate-settings.ts
   - src/policy-packs/builtin/branch-protection.ts
+  - src/policy-packs/builtin/merge-guard.ts
   - src/schema/policy-packs.ts
   - src/schema/removed-keys.ts
   - docs/policy-packs/branch-protection.md
@@ -33,6 +34,7 @@ harness ships ONE operator kill switch: `harness gate disable` takes the hook gr
 - Lockout recovery: a hard-blocking hook refuses the calls you would use to recover.
 - "Is this harness or my code?" debugging: switch one hook off, reproduce, enable it again.
 - A deliberate edit on a protected branch (a hotfix on `master`): branch-protection is the shipped gate this is for.
+- A merge past the repository's rules that the operator wants the agent to run: merge-guard.
 - One specific hook group must be off for a while and you want the file state back afterwards.
 
 To turn a shipped gate off permanently use NEITHER verb: set `policy_packs[].enabled: false` on the pack (`src/schema/policy-packs.ts:24#"enabled: z.boolean().default(true),"`) or remove the hook entry from the manifest, then re-run `harness apply`. Persistent, diff-able, source-controlled.
@@ -93,6 +95,10 @@ branch-protection is the shipped gate the kill switch was written for: it asks g
 
 - Claude Code: `harness gate disable` (list), `harness gate disable --matcher 'Write|Edit'` (quoted: an unquoted `|` is a shell pipe), do the edit, `harness gate enable`.
 - Codex: `harness gate disable --runtime codex --matcher apply_patch`, do the edit, `harness gate enable --runtime codex`; see the pack doc (`docs/policy-packs/branch-protection.md:267#"Disable the gate (operator only)"`). On Codex, `enabled: false` on the pack plus `harness apply --runtime codex --install` does the same durably (`docs/policy-packs/branch-protection.md:284-284#"enabled: false"`).
+
+## Merge-guard
+
+The opt-in merge-guard pack wires one shell hook, matcher `Bash|Monitor` on Claude Code (`src/policy-packs/builtin/merge-guard.ts:28#"PRE_TOOL_USE_MATCH_CLAUDE"`) and, on Codex, `Bash` expanded to the shell tool names. The matcher is a substring filter, so `--matcher Bash` also removes every other group whose matcher contains `Bash`, and a group of your own with the matcher `Bash|Monitor` shares the pack's group. Claude Code: `harness gate disable --matcher 'Bash|Monitor'`; Codex: `harness gate disable --runtime codex --matcher 'Bash|shell'`; then `harness gate enable` with the same `--runtime`. The pack doc is `docs/policy-packs/merge-guard.md`.
 
 ## Recovery recipes
 

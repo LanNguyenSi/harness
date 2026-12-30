@@ -71,6 +71,8 @@ import {
 const MAX_NAMED_HOOKS = 3;
 /** Hook the branch-protection policy pack contributes. */
 const BRANCH_PROTECTION_HOOK_NAME = "policy-pack:branch-protection:pre-tool-use";
+/** Hook the merge-guard policy pack contributes. */
+const MERGE_GUARD_HOOK_NAME = "policy-pack:merge-guard:pre-tool-use";
 
 /** opencode's native local-MCP-server shape (`$defs.McpLocalConfig`). */
 export interface OpencodeLocalMcpServer {
@@ -223,8 +225,11 @@ export function generateOpencodeConfig(
     const protectedBranchNote = names.includes(BRANCH_PROTECTION_HOOK_NAME)
       ? "; edits on protected branches are NOT blocked under opencode"
       : "";
+    const mergeGuardNote = names.includes(MERGE_GUARD_HOOK_NAME)
+      ? "; merges past the repository's rules are NOT refused under opencode"
+      : "";
     warnings.push(
-      `${names.length} hook(s) not projected (${shown}${more}): opencode has no declarative hook wiring, so they do not run under opencode${protectedBranchNote}`,
+      `${names.length} hook(s) not projected (${shown}${more}): opencode has no declarative hook wiring, so they do not run under opencode${protectedBranchNote}${mergeGuardNote}`,
     );
   }
 

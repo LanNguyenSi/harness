@@ -7,8 +7,7 @@
 //
 // `codex`: hook commands point at the Codex adapter commands the pack
 // emits. Output of `harness apply` is a Codex-flavoured config artefact
-// under `harness.generated/codex/`. The branch-protection pack is the only
-// builtin; additional runtimes are out of v1 scope.
+// under `harness.generated/codex/`. Additional runtimes are out of v1 scope.
 //
 // `opencode`: unlike `codex`, this runtime does NOT get its own hook
 // command shape from `expandPolicyPacks` (task f34eb233 / batch18) --

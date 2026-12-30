@@ -10,8 +10,9 @@ hook scripts, per-project overrides. No single file answers "what can
 this agent do right now, and why is it set up that way?" `harness`
 puts all of it in one zod-validated YAML manifest you read, validate,
 and diff; generates the config the agent runtime loads from it; and at
-runtime blocks tool calls through one enforcing gate, branch-protection.
-The branch-protection gate asks git and records nothing. Most config
+runtime blocks tool calls through two enforcing gates: branch-protection,
+which asks git, and the opt-in merge-guard, which reads the shell command.
+Neither records anything. Most config
 tools describe what an agent is configured to use; `harness` decides what
 it is allowed to do, under the exact context.
 
@@ -30,7 +31,7 @@ it is allowed to do, under the exact context.
 ```bash
 npm i -g @lannguyensi/harness                            # Node 22 or newer
 harness init                                             # minimal manifest, no policies
-harness pack add branch-protection                       # the one recommended pack
+harness pack add branch-protection                       # the recommended pack
 harness validate
 harness apply --target ~/.claude/settings.json --merge   # Claude Code; then restart it
 harness apply --runtime codex --install                  # Codex, if you use it; then restart it
@@ -49,6 +50,11 @@ and the `solo` template).
 Upgrading? A manifest that still names a pack or key removed in 1.0.0
 loads with a warning and the entry is ignored; see
 [`docs/CLI.md#removed-keys-packs-and-commands`](docs/CLI.md#removed-keys-packs-and-commands).
+
+A second pack is opt-in: `harness pack add merge-guard` (then apply again)
+refuses a shell call that merges a pull request past the repository's
+rules, such as `gh pr merge --admin`; see
+[`docs/policy-packs/merge-guard.md`](docs/policy-packs/merge-guard.md).
 
 ## Usage
 
@@ -74,7 +80,7 @@ operator controls are documented in
 - [`docs/quickstart.md`](docs/quickstart.md): five-minute bare-command path to the `branch-protection` gate.
 - [`docs/init-interactive.md`](docs/init-interactive.md): the `harness init --interactive` wizard, walkthrough and limitations.
 - [`docs/CLI.md`](docs/CLI.md): every CLI verb, grouped by purpose.
-- [`docs/policy-packs/README.md`](docs/policy-packs/README.md): the built-in policy pack (`branch-protection`).
+- [`docs/policy-packs/README.md`](docs/policy-packs/README.md): the built-in policy packs (`branch-protection`, `merge-guard`).
 - [`docs/uninstall.md`](docs/uninstall.md): the teardown, dry-run by default (Codex users remove one config block by hand).
 - [`docs/examples/full-manifest.yaml`](docs/examples/full-manifest.yaml): a schema-coverage reference (not a runnable config; its header explains why).
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the architecture reference: manifest schema, file layout, CLI surface.
