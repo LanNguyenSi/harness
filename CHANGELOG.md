@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `harness pack hook merge-guard`, a `PreToolUse` hook for shell calls that refuses a pull request merge past the repository's rules: `gh pr merge --admin`, a `PUT` on the merge endpoint through `gh api`, and the `mergePullRequest` mutation through `gh api graphql`. Every other command passes, also one that only names these words in a commit message, a quoted argument or a heredoc. It guards against a mistaken or hasty agent, not against a command that is hidden on purpose; `docs/CLI.md` lists what it does not see (task `3d44dadd`).
+
 ## [2.8.0] - 2026-12-28
 
 ### Security

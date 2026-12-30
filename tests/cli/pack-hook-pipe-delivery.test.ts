@@ -999,6 +999,19 @@ describe("branch-protection: arguments the hook did not read refuse the call", (
   );
 
   it(
+    "merge-guard answers them itself as well, in its own name",
+    async () => {
+      const run = await runHookLine(["pack", "hook", "merge-guard", "--", ...CODEX], "feat/x", homeWithPackManifest());
+      expect(run.code).toBe(2);
+      expect(run.stdout.toString("utf8")).toBe("");
+      expect(run.stderr.toString("utf8")).toBe(
+        `${UNREAD_PREFIX.replace("branch-protection", "merge-guard")}${JSON.stringify(CODEX)}${UNREAD_SUFFIX}`,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
     "cuts a long list and escapes its control characters, keeping one whole line",
     async () => {
       const hostile = `\n\u001b\u007f\u009b\u202e${"o".repeat(20_000)}`;

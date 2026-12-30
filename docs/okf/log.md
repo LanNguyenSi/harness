@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-30T07:16:17Z, The event read and the block contract of the branch-protection hook moved into a shared module without a change of behaviour, and docs/CLI.md describes the merge-guard hook: the event fields, the matchers and the claims on what the branch-protection hook consults were re-read against the code, none changed. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md.
+
 - 2026-12-28T07:59:22Z, doctor runs `npm prefix -g` and `claude mcp list` with the reduced environment and tells a missing program from a missing interpreter (`src/cli/doctor/index.ts`, `docs/CLI.md`): none of the claims about the Codex checks, the pack expansion runtime or the hook comparison depends on it; the trust boundary doc was read against the branch-protection page, whose changed part is the exit code of a rejected hook line. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md.
 
 - 2026-12-27T13:54:07Z, doctor awaits its version probes and names the reduced environment on failed lines, docs/CLI.md describes both, and the preAction hook moved in src/cli/index.ts: the claims on doctor and on the shell quoting refusal were re-read against the code. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
