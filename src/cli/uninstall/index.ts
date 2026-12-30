@@ -113,7 +113,7 @@ export const DEFAULT_OWNED_MCP_SERVERS = [
 /**
  * Prefixes a hook command must start with for the group to count as
  * harness-owned. The bundled templates emit `harness ...` plain commands
- * (resolved via PATH) or, for the blocking branch-protection hook, the
+ * (resolved via PATH) or, for the blocking hooks of the builtin packs, the
  * guarded line that runs one (see `asPlainHarnessCommand`); operators who hand-wired hooks
  * with an absolute path to `dist/cli/main.js` or a non-PATH binary
  * will NOT be matched here and must clean those groups themselves.
@@ -424,7 +424,7 @@ function probeCodexBlock(
 /**
  * The manual teardown step for a Codex config that still holds the
  * managed block. Printed before the `npm uninstall -g` hint: with the
- * binary gone, the guarded hook line blocks every `apply_patch`.
+ * binary gone, a guarded hook line blocks every call it matches.
  */
 export function codexRemovalStep(configPath: string, fenced = true): string {
   const head = `Codex: ${configPath} still holds the harness-managed hook block (uninstall does not edit that file).\n`;
@@ -447,7 +447,7 @@ export function codexRemovalStep(configPath: string, fenced = true): string {
 export function codexBlockWarning(configPath: string): string {
   return (
     `${configPath} still holds a harness-managed Codex hook block; remove it by hand before ` +
-    "`npm uninstall -g @lannguyensi/harness`, or the guarded hook line will block every Codex apply_patch."
+    "`npm uninstall -g @lannguyensi/harness`, or its guarded hook lines will block every Codex call they match."
   );
 }
 

@@ -1,6 +1,6 @@
 // Agent-facing block message renderer.
 //
-// Translates a policy pack's `config.ux` declaration (branch-protection) into
+// Translates a policy pack's `config.ux` declaration into
 // the plain-language form the agent sees on block. This module is concerned
 // only with the user-facing surface.
 //
