@@ -36,6 +36,8 @@ import { parsePackSource } from "../../policy-packs/source.js";
 import { expandPolicyPacks } from "../../policy-packs/expand.js";
 import {
   guardedHookHostWarning,
+  guardedOutageText,
+  guardedPackNames,
   isGuardedHarnessCommand,
 } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { resolveBuiltin } from "../../policy-packs/registry.js";
@@ -962,11 +964,14 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // becomes an error too as extra detail. Doctor checks its own PATH: an
   // agent started from a different environment is not covered.
   // opencode wires no hooks, so only the hook runtimes count.
-  const guardedHookInstalled =
-    applyRuntime.runtime !== "opencode" &&
-    [...manifest.hooks, ...expandPolicyPacks(manifest, applyRuntime.runtime).hooks].some((h) =>
-      isGuardedHarnessCommand(h.command),
-    );
+  const guardedCommands =
+    applyRuntime.runtime === "opencode"
+      ? []
+      : [...manifest.hooks, ...expandPolicyPacks(manifest, applyRuntime.runtime).hooks]
+          .map((h) => h.command)
+          .filter(isGuardedHarnessCommand);
+  const guardedHookInstalled = guardedCommands.length > 0;
+  const guardedPacks = guardedPackNames(guardedCommands);
   const harnessPath = findOnPath("harness", opts.pathEnv ?? process.env.PATH ?? "", isExecutable);
   const harnessBinary: HarnessBinaryReport | undefined = guardedHookInstalled
     ? harnessPath !== null
@@ -975,8 +980,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
           status: "error",
           resolved: "",
           message:
-            "`harness` not found on the PATH doctor sees, and the branch-protection hook is installed: " +
-            "edits stay blocked (every Write/Edit is refused) until PATH is fixed. " +
+            `\`harness\` not found on the PATH doctor sees, and ${guardedOutageText(guardedPacks)} ` +
             "This checks doctor's own PATH; an agent started from a different environment is not covered.",
         }
     : undefined;
@@ -984,14 +988,15 @@ export async function doctor(opts: DoctorOptions = {}): Promise<DoctorReport> {
   // on native Windows it may not run and the gate would fail open. A warning,
   // not an error: whether the runtime finds a sh is outside harness's view.
   const hostWarning = guardedHookInstalled
-    ? guardedHookHostWarning(opts.platform ?? process.platform)
+    ? guardedHookHostWarning(opts.platform ?? process.platform, guardedPacks)
     : null;
   const guardedHookHost: GuardedHookHostReport | undefined =
-    hostWarning !== null ? { status: "warn", message: hostWarning } : undefined;
+    hostWarning !== null ? { status: "warn", packs: guardedPacks, message: hostWarning } : undefined;
   const reportedNpmGlobalBin =
     npmGlobalBin !== undefined
       ? escalateForGuardedHook(npmGlobalBin, {
           guardedHookInstalled,
+          guardedPacks,
           harnessResolves: harnessPath !== null,
         })
       : undefined;

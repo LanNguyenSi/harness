@@ -13,7 +13,6 @@ import { GENERATED_DIRNAME, apply } from "../../src/cli/apply/index.js";
 import { doctor, format } from "../../src/cli/doctor/index.js";
 import { run } from "../../src/cli/index.js";
 import {
-  GUARDED_HOOK_HOST_WARNING,
   guardedHarnessCommand,
   guardedHookHostWarning,
 } from "../../src/policy-packs/builtin/guarded-harness-command.js";
@@ -53,6 +52,10 @@ function writeManifest(home: string, seed: Seed = {}): string {
   return target;
 }
 
+// The warning of a branch-protection line, spelled out.
+const GUARDED_HOOK_HOST_WARNING =
+  "branch-protection hook line needs a POSIX sh (/bin/sh); on native Windows it may not run and the gate would fail open; run harness under WSL2";
+
 const PACK = [{ name: "branch-protection" }];
 const PACK_OFF = [{ name: "branch-protection", enabled: false }];
 
@@ -62,15 +65,13 @@ function countOf(warnings: string[]): number {
 
 describe("guardedHookHostWarning", () => {
   it("names the host limit on win32", () => {
-    expect(guardedHookHostWarning("win32")).toBe(GUARDED_HOOK_HOST_WARNING);
-    expect(GUARDED_HOOK_HOST_WARNING).toContain("POSIX sh (/bin/sh)");
-    expect(GUARDED_HOOK_HOST_WARNING).toContain("WSL2");
+    expect(guardedHookHostWarning("win32", ["branch-protection"])).toBe(GUARDED_HOOK_HOST_WARNING);
   });
 
   it("is silent on linux, darwin and another unix", () => {
-    expect(guardedHookHostWarning("linux")).toBeNull();
-    expect(guardedHookHostWarning("darwin")).toBeNull();
-    expect(guardedHookHostWarning("freebsd")).toBeNull();
+    expect(guardedHookHostWarning("linux", ["branch-protection"])).toBeNull();
+    expect(guardedHookHostWarning("darwin", ["branch-protection"])).toBeNull();
+    expect(guardedHookHostWarning("freebsd", ["branch-protection"])).toBeNull();
   });
 });
 
@@ -287,12 +288,50 @@ async function runDoctor(home: string, platform: NodeJS.Platform | undefined, bi
   });
 }
 
+describe("the native-Windows warning names the packs whose line is wired", () => {
+  const tail = (they: string, gates: string): string =>
+    `a POSIX sh (/bin/sh); on native Windows ${they} may not run and the ${gates} would fail open; run harness under WSL2`;
+  const ownHook = {
+    name: "own-gate",
+    event: "PreToolUse",
+    match: "Write",
+    command: guardedHarnessCommand("doctor"),
+    blocking: "hard",
+    budget_ms: 5000,
+  };
+
+  it.each<[string, Seed, "claude-code" | "codex", string, string]>([
+    [
+      "merge-guard",
+      { packs: [{ name: "merge-guard" }] },
+      "claude-code",
+      "merge-guard",
+      `merge-guard hook line needs ${tail("it", "gate")}`,
+    ],
+    [
+      "both packs",
+      { packs: [{ name: "merge-guard" }, ...PACK] },
+      "codex",
+      "branch-protection and merge-guard",
+      `branch-protection and merge-guard hook lines need ${tail("they", "gates")}`,
+    ],
+    ["a hand-written line only", { hooks: [ownHook] }, "claude-code", "guarded", `a guarded hook line needs ${tail("it", "gate")}`],
+  ])("%s", async (_name, seed, runtime, label, message) => {
+    const home = makeHome("h");
+    writeManifest(home, seed);
+    const applied = await apply({ homeDir: home, platform: "win32", runtime });
+    expect(applied.warnings.filter((w) => w.includes("POSIX sh"))).toEqual([message]);
+    const report = await runDoctor(home, "win32");
+    expect(format(report)).toContain(`⚠ ${label} hook host: ${message}`);
+  });
+});
+
 describe("doctor: the native-Windows finding for a guarded hook line", () => {
   it("win32 with the pack: a warning finding in the report, the prose and the JSON", async () => {
     const home = makeHome("h");
     writeManifest(home, { packs: PACK });
     const report = await runDoctor(home, "win32");
-    expect(report.guardedHookHost).toEqual({ status: "warn", message: GUARDED_HOOK_HOST_WARNING });
+    expect(report.guardedHookHost).toEqual({ status: "warn", packs: ["branch-protection"], message: GUARDED_HOOK_HOST_WARNING });
     const text = format(report);
     expect(text).toContain("Environment");
     expect(text).toContain(`⚠ branch-protection hook host: ${GUARDED_HOOK_HOST_WARNING}`);
@@ -324,7 +363,7 @@ describe("doctor: the native-Windows finding for a guarded hook line", () => {
     await apply({ homeDir: home, runtime: "codex", platform: "linux" });
     const win = await runDoctor(home, "win32");
     expect(win.packExpansionRuntime.runtime).toBe("codex");
-    expect(win.guardedHookHost).toEqual({ status: "warn", message: GUARDED_HOOK_HOST_WARNING });
+    expect(win.guardedHookHost).toEqual({ status: "warn", packs: ["branch-protection"], message: GUARDED_HOOK_HOST_WARNING });
   });
 
   it("win32 with harness missing from PATH: harnessBinary errors and the warning stays", async () => {
@@ -334,7 +373,7 @@ describe("doctor: the native-Windows finding for a guarded hook line", () => {
     const lin = await runDoctor(home, "linux", noHarness);
     const win = await runDoctor(home, "win32", noHarness);
     expect(win.harnessBinary?.status).toBe("error");
-    expect(win.guardedHookHost).toEqual({ status: "warn", message: GUARDED_HOOK_HOST_WARNING });
+    expect(win.guardedHookHost).toEqual({ status: "warn", packs: ["branch-protection"], message: GUARDED_HOOK_HOST_WARNING });
     expect(win.warningCount).toBe(lin.warningCount + 1);
     expect(win.errorCount).toBe(lin.errorCount);
   });

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `harness pack hook merge-guard`, a `PreToolUse` hook for shell calls that refuses a pull request merge past the repository's rules: `gh pr merge --admin`, a `PUT` on the merge endpoint through `gh api`, and the `mergePullRequest` mutation through `gh api graphql`. Every other command passes, also one that only names these words in a commit message, a quoted argument or a heredoc. It guards against a mistaken or hasty agent, not against a command that is hidden on purpose; `docs/CLI.md` lists what it does not see (task `3d44dadd`).
+- A second builtin policy pack, `merge-guard`, that installs that hook: `harness pack add merge-guard`, then `harness apply` (Codex: `--runtime codex --install`, then trust the hook at startup). It matches the shell tools only (`Bash` and `Monitor` on Claude Code, the Codex shell tool names on Codex), refuses every shell call when `harness` is missing from the agent's PATH, and takes an optional `config.ux`. It is opt-in: no `harness init` template enables it and an installation that does not add it is unchanged. `harness doctor` and `harness apply` now name, per installed pack, what a missing binary or a missing POSIX `/bin/sh` affects (`guardedHookHost` in `doctor --json` also carries `packs`). Protection boundary and operator switch: `docs/policy-packs/merge-guard.md` (task `3d44dadd`).
 
 ## [2.8.0] - 2026-12-28
 

@@ -120,7 +120,7 @@ describe("harness doctor format() escapes every warning line it renders", () => 
     const base = await doctor({ configPath: manifestPath, npmBinExec: STUB_NPM_BIN_EXEC_UNKNOWN });
     const report: DoctorReport = {
       ...base,
-      guardedHookHost: { status: "warn", message: EVIL },
+      guardedHookHost: { status: "warn", packs: ["branch-protection"], message: EVIL },
       memory: {
         ...base.memory,
         directories: [{ path: path.join(tmpHome, EVIL), scope: "project", exists: false, unresolved: false }],
@@ -361,7 +361,7 @@ describe("harness doctor format() escapes every rendered line at the join", () =
 
   it("a payload that is already escaped renders unchanged (escaping twice equals once)", async () => {
     const base = await baseReport();
-    const once = format({ ...base, guardedHookHost: { status: "warn", message: EVIL } });
+    const once = format({ ...base, guardedHookHost: { status: "warn", packs: ["branch-protection"], message: EVIL } });
     // Escaped at the print site and again at the join: still a single escape.
     expect(once.split("\n")).toContain(`  ⚠ branch-protection hook host: ${ESCAPED}`);
   });

@@ -1,25 +1,28 @@
 ---
 type: invariant
 title: Evidence-ledger trust boundary
-description: Since 1.0.0 no enforcement gate reads the agent-writable evidence ledger at all (branch-protection asks git; the policy engine that consumed requires.ledger_tag is gone), so the ledger's remaining roles are operator-visible state, not enforcement input; the hook-path file reads and writes go through bounded, non-blocking, descriptor-typed helpers.
+description: Since 1.0.0 no enforcement gate reads the agent-writable evidence ledger at all (branch-protection asks git, merge-guard reads the command; the policy engine that consumed requires.ledger_tag is gone), so the ledger's remaining roles are operator-visible state, not enforcement input; the hook-path file reads and writes go through bounded, non-blocking, descriptor-typed helpers.
 tags: [evidence-ledger, trust-boundary, security]
-timestamp: 2026-12-30T07:16:17Z
+timestamp: 2026-12-30T07:39:18Z
 sources:
   - src/io/read-regular-file.ts
   - src/io/write-regular-file.ts
   - src/io/lock.ts
   - src/policy-packs/builtin/branch-protection-runtime.ts
   - src/cli/pack/hook-branch-protection.ts
+  - src/cli/pack/hook-merge-guard.ts
   - docs/policy-packs/branch-protection.md
 ---
 
 ## The invariant
 
-No evidence sink the gated agent can write, above all the evidence ledger reachable directly via `mcp__grounding-mcp__ledger_add`, is sufficient to open a builtin enforcement decision. Since 1.0.0 the invariant is trivially true in one direction: the only builtin gate that enforces against the agent is the `branch-protection` pack hook, it decides from what git reports about the checked-out branch and consults no ledger, marker or session state, and there is no other engine evaluating ledger tags at all. The policy engine that consumed `requires.ledger_tag` (and with it the `operator_only` unconditional-deny primitive and the `review:` / `dogfood:` tag gates shipped in the templates) was removed in 1.0.0; while it existed, its tag gates were process gates by design: whoever could write the ledger could open them, so they were never enforcement against the agent they gated. What the ledger still holds: the pre-1.0.0 `policy_decision` rows (they stay in old ledgers; harness reads no ledger rows any more, since the `harness audit` command was removed in task 0231f90f and `harness session-export` with the ledger client in task 82169840), and whatever grounding-mcp records from the operator's or agent's own sessions (the pause verbs that wrote `harness-paused:` / `harness-resumed:` facts were removed in 1.0.0, task 973163a4, and no harness verb writes rows any more).
+No evidence sink the gated agent can write, above all the evidence ledger reachable directly via `mcp__grounding-mcp__ledger_add`, is sufficient to open a builtin enforcement decision. Since 1.0.0 the invariant is trivially true in one direction: the builtin gates that enforce against the agent are the `branch-protection` pack hook, which decides from what git reports about the checked-out branch, and the opt-in `merge-guard` pack hook, which decides from the text of the shell command; neither consults a ledger, marker or session state, and there is no other engine evaluating ledger tags at all. The policy engine that consumed `requires.ledger_tag` (and with it the `operator_only` unconditional-deny primitive and the `review:` / `dogfood:` tag gates shipped in the templates) was removed in 1.0.0; while it existed, its tag gates were process gates by design: whoever could write the ledger could open them, so they were never enforcement against the agent they gated. What the ledger still holds: the pre-1.0.0 `policy_decision` rows (they stay in old ledgers; harness reads no ledger rows any more, since the `harness audit` command was removed in task 0231f90f and `harness session-export` with the ledger client in task 82169840), and whatever grounding-mcp records from the operator's or agent's own sessions (the pause verbs that wrote `harness-paused:` / `harness-resumed:` facts were removed in 1.0.0, task 973163a4, and no harness verb writes rows any more).
 
 ## Where it's enforced
 
 **Branch-protection asks git.** The hook (`src/cli/pack/hook-branch-protection.ts`) runs `git symbolic-ref -q HEAD` itself for each directory a write touches and refuses on a protected branch, on any answer it cannot get, and on any error; the pack keeps no ledger tag, no session state and no override marker (`docs/policy-packs/branch-protection.md:31-32#"state or override marker"`). The protected-list comparison is `isProtectedBranch` in `src/policy-packs/builtin/branch-protection-runtime.ts:72#"export function isProtectedBranch"`. Because nothing the agent can write reaches the decision, an earlier design in which a ledger tag or an approval marker could override the gate is gone, and there is no CLI verb that mints one.
+
+**merge-guard reads the command.** The hook (`src/cli/pack/hook-merge-guard.ts`) judges the command text of the event and loads the manifest only for a recognised merge, to honour `enabled: false`; it reads no ledger and writes none.
 
 **Nothing else reads the ledger at a gate.** The engine that used to evaluate `requires:` shapes against ledger entries is gone (removed in 1.0.0, with its `producers:` warnings, its `harness record` front-door verbs and the `review:` / `dogfood:` tag gates the templates shipped). A manifest that still declares `policies:` loads with a warning naming the removed key and the entry is stripped, so no hook command consumes a ledger tag on a 1.0.0 install. If a future gate is proposed that accepts a ledger tag (or any agent-writable state) as sufficient to unblock an enforcement decision, that re-opens the self-approval hole this doc was written about; the pre-1.0.0 design kept such gates explicitly in the "process gate, advisory against the agent" category.
 

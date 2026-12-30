@@ -122,6 +122,21 @@ describe("generateOpencodeConfig", () => {
     );
   });
 
+  it("names what the merge-guard hook would have refused when it cannot be wired", () => {
+    const hook = {
+      name: "policy-pack:merge-guard:pre-tool-use",
+      event: "PreToolUse",
+      match: "Bash|Monitor",
+      command: "harness pack hook merge-guard",
+      blocking: "hard",
+      budget_ms: 5000,
+    };
+    const { warnings } = generateOpencodeConfig(parseManifest({ version: 1, hooks: [hook] }), { homeDir: "/home/op" });
+    expect(warnings).toContain(
+      "1 hook(s) not projected (policy-pack:merge-guard:pre-tool-use): opencode has no declarative hook wiring, so they do not run under opencode; merges past the repository's rules are NOT refused under opencode",
+    );
+  });
+
   it("omits the protected-branch sentence when no branch-protection hook is present", () => {
     const hook = (name: string) => ({
       name,

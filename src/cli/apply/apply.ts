@@ -62,6 +62,7 @@ import {
 } from "../../policy-packs/index.js";
 import {
   guardedHookHostWarning,
+  guardedPackNames,
   isGuardedHarnessCommand,
 } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { parseManifest, type Manifest } from "../../schema/index.js";
@@ -652,11 +653,13 @@ function buildExpectedFiles(
   // run and the gate would fail open. The warning changes no generated file.
   // Only the claude-code and codex results below carry it: opencode wires no
   // hooks, so it has nothing to warn about.
-  const hostWarning = ![...manifest.hooks, ...packExpansion.hooks].some((h) =>
-    isGuardedHarnessCommand(h.command),
-  )
-    ? null
-    : guardedHookHostWarning(opts.platform ?? process.platform);
+  const guardedCommands = [...manifest.hooks, ...packExpansion.hooks]
+    .map((h) => h.command)
+    .filter(isGuardedHarnessCommand);
+  const hostWarning =
+    guardedCommands.length === 0
+      ? null
+      : guardedHookHostWarning(opts.platform ?? process.platform, guardedPackNames(guardedCommands));
   const hostWarnings = hostWarning === null ? [] : [hostWarning];
   const indexResult = generateMemoryIndex(manifest, {
     ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),

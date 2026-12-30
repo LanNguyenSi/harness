@@ -134,3 +134,17 @@ describe("checkPolicyPackConfigs — cross-pack semantics", () => {
     expect(issues[1]).toMatchObject({ packIndex: 1, packName: "branch-protection", code: "unrecognized_keys" });
   });
 });
+
+describe("checkPolicyPackConfigs: merge-guard", () => {
+  const ux = { cannot: "no", required: ["an operator"], run: ["ask"] };
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ["no config", {}, []],
+    ["a well-formed ux", { ux }, []],
+    ["a key another pack takes", { protected_branches: ["main"] }, ["unrecognized_keys"]],
+    ["a typo'd ux key", { uxx: ux }, ["unrecognized_keys"]],
+    ["a ux without its fields", { ux: {} }, ["invalid_type", "invalid_type", "invalid_type"]],
+  ])("%s", (_name, config, codes) => {
+    const issues = checkPolicyPackConfigs(manifestWith([{ name: "merge-guard", config }]));
+    expect(issues.map((i) => i.code)).toEqual(codes);
+  });
+});

@@ -1,8 +1,8 @@
 # Architecture
 
-This document is the architecture reference for the shipped `harness` CLI 2.x: the manifest schema, the file layout, the CLI surface, the override rules and the one runtime gate. [`VISION.md`](VISION.md) established *why* a declarative control plane exists; this document describes *what* the tool is.
+This document is the architecture reference for the shipped `harness` CLI 2.x: the manifest schema, the file layout, the CLI surface, the override rules and the two runtime gates. [`VISION.md`](VISION.md) established *why* a declarative control plane exists; this document describes *what* the tool is.
 
-`harness` does two things. It composes one YAML manifest, plus its per-machine and per-project override layers, into runtime configuration for Claude Code, Codex and (minimally) opencode. And it ships one runtime gate, the branch-protection policy pack, which asks git for the branch of every directory a tool call writes into and refuses the call on a protected branch, on an unanswered query, or on an error.
+`harness` does two things. It composes one YAML manifest, plus its per-machine and per-project override layers, into runtime configuration for Claude Code, Codex and (minimally) opencode. And it ships two runtime gates as policy packs: branch-protection asks git for the branch of every directory a tool call writes into and refuses the call on a protected branch, on an unanswered query, or on an error; the opt-in merge-guard reads the command of a shell call and refuses a pull request merge past the repository's rules.
 
 ## Architecture overview
 
@@ -25,7 +25,7 @@ flowchart LR
 
 On the authoring side, the load is: base manifest, then `machines/` override layers, then one `projects/<name>` layer; layers merge as raw YAML and the merged document is parsed strictly once. `harness apply` regenerates `harness.generated/` from the effective manifest (refusing to clobber hand-edits, section 7), expands `policy_packs[]` into hook entries, writes `harness.lock`, and prints restart hints when MCP servers, the memory router or hooks changed.
 
-On the runtime side, hooks are shell commands the runtime invokes with an event JSON on stdin. The branch-protection blocker answers per its runtime contract (a JSON deny envelope for Claude Code, exit 2 with the reason on stderr for Codex via `--runtime codex`). The hook line harness writes for it is guarded: when `harness` cannot be found on the agent's PATH (an nvm switch is the usual cause) the line exits 2 with a reason on stderr, and so does a `harness` that is found but fails to start or crashes (any exit other than 0 or 2), so these block the call instead of failing open as a non-blocking hook error. The line needs a POSIX `/bin/sh` (Linux, macOS, WSL2); on native Windows `harness apply` and `harness doctor` warn that it may not run and the gate would fail open. A manifest that fails to load makes the gate refuse every call; `harness gate disable` / `enable` is the operator switch that takes the wired hook groups out and back.
+On the runtime side, hooks are shell commands the runtime invokes with an event JSON on stdin. The two pack blockers answer per their runtime contract (a JSON deny envelope for Claude Code, exit 2 with the reason on stderr for Codex via `--runtime codex`). The hook line harness writes for each is guarded: when `harness` cannot be found on the agent's PATH (an nvm switch is the usual cause) the line exits 2 with a reason on stderr, and so does a `harness` that is found but fails to start or crashes (any exit other than 0 or 2), so these block the call instead of failing open as a non-blocking hook error. The line needs a POSIX `/bin/sh` (Linux, macOS, WSL2); on native Windows `harness apply` and `harness doctor` warn that it may not run and the gate would fail open. With a manifest that fails to load, branch-protection refuses every call and merge-guard every merge it recognises; `harness gate disable` / `enable` is the operator switch that takes the wired hook groups out and back.
 
 ---
 
@@ -202,12 +202,14 @@ policy_packs:
 
 Entry fields (`src/schema/policy-packs.ts`): `name` (path-safe, unique), `source` (only `builtin` resolves in v1), `enabled` (default `true`), `description`, `config` (per-pack schema, checked by `harness validate`), and `min_version` (builtin packs ship inside harness, so a declared floor is reported as a warning, never enforced). Unknown sources and unknown builtin names are errors at validate and apply time; a pack name a release removed is stripped with a warning. `enabled: false` skips the pack at apply time entirely.
 
-One builtin ships: **`branch-protection`** (`src/policy-packs/builtin/branch-protection.ts`; full behaviour in [`policy-packs/branch-protection.md`](policy-packs/branch-protection.md)). At apply time an enabled entry expands into:
+Two builtins ship, `branch-protection` and `merge-guard`. **`branch-protection`** (`src/policy-packs/builtin/branch-protection.ts`; full behaviour in [`policy-packs/branch-protection.md`](policy-packs/branch-protection.md)). At apply time an enabled entry expands into:
 
 - one PreToolUse hook, `policy-pack:branch-protection:pre-tool-use`, `blocking: hard`, 5000 ms budget, matching `Write|Edit` (Claude Code) or `apply_patch` (Codex), running `harness pack hook branch-protection` (with `--runtime codex` on Codex) behind the missing-binary guard (`src/policy-packs/builtin/guarded-harness-command.ts`: `/bin/sh -c 'command -v harness ... || { echo ... >&2; exit 2; }; harness pack hook branch-protection; rc=$?; ...; exit "$rc"'`: missing binary and any exit other than 0 and 2 become exit 2 with a reason, 0 and 2 pass through);
 - `harness.generated/policy-packs/branch-protection/instructions.md`, the operator reference copy of what the pack does.
 
 The hook (`src/cli/pack/hook-branch-protection.ts`, `src/runtime/git-branch.ts`) judges each event twice, as-written and physically-resolved paths, and refuses unless both allow. For each directory the call writes into it does a presence walk for a `.git` entry and, when one exists above the directory, asks git `git -C <dir> symbolic-ref -q HEAD` with every `GIT_*` variable removed from the environment, bounded at 2000 ms per call and 3000 ms per event. Outcomes: git names a protected branch, refuse and tell the agent to branch off; git cannot answer (error, timeout, missing git, unexpected output), refuse naming git's first stderr line; no `.git` above the directory (outside every repository) or a detached HEAD, allow. A manifest that does not load refuses every call. Branch names compare case-insensitively against `config.protected_branches`, default `master`, `main`, `develop`. Entries are exact branch names: there is no glob or prefix matching, so `release` protects only a branch named `release`.
+
+**`merge-guard`** (`src/policy-packs/builtin/merge-guard.ts`; full behaviour and protection boundary in [`policy-packs/merge-guard.md`](policy-packs/merge-guard.md)) is opt-in; no init template enables it. An enabled entry expands into one PreToolUse hook, `policy-pack:merge-guard:pre-tool-use`, `blocking: hard`, 5000 ms budget, matching `Bash|Monitor` (Claude Code) or `Bash` with its Codex shell aliases, running `harness pack hook merge-guard` behind the same missing-binary guard, and an `instructions.md`. The hook (`src/cli/pack/hook-merge-guard.ts`) judges the command text with one classifier (`src/runtime/merge-command.ts`), loads the manifest only for a recognised merge, and refuses an event or command it cannot read. Its only `config` key is `ux`.
 
 Manage entries with `harness pack add|remove|list|reseed`; toggle them with `enabled: false` plus a re-apply, or neutralise the wired hook groups at runtime with `harness gate disable` / `enable` (section 9).
 
@@ -304,7 +306,8 @@ harness adopt <file> [--yes]                               capture hand-edits in
 harness apply [options]                                    regenerate harness.generated/
 harness export [--sanitize] [-o <file>]                    effective manifest as one file
 harness pack add|remove|reseed <name> / pack list          manage policy_packs[] entries
-harness pack hook branch-protection [--runtime codex]      the gate itself (runtime-invoked)
+harness pack hook branch-protection [--runtime codex]      the branch gate (runtime-invoked)
+harness pack hook merge-guard [--runtime codex]            the merge gate (runtime-invoked)
 harness gate disable [--matcher <pat>] [--settings <path>]  operator off switch
                      [--config <path>] [--runtime claude|codex]
 harness gate enable [--settings <path>] [--config <path>]   restore from the snapshot
@@ -331,7 +334,7 @@ BSD `sysexits.h` where applicable, extended with `1` where a linter-style failur
 | 69 | `EX_UNAVAILABLE` | an external process harness spawned failed (e.g. `diff --since` git calls) |
 | 70 | `EX_SOFTWARE` | unexpected internal failure; an override layer whose list shape conflicts with the base (section 8) currently exits 70 too |
 
-`harness pack hook branch-protection` follows its runtime contracts instead of sysexits: exit 0 with a JSON deny envelope blocks in Claude Code, exit 2 with the reason on stderr blocks in Codex. A hook call that fails, for example on an unknown option or a missing argument, ends with exit 2 instead of 64 or 70 (a hook call: the first argument that names a command is `pack`, and the first later one that names a `pack` subcommand is `hook`), because a host lets the tool call run on any other non-zero code.
+`harness pack hook branch-protection` and `harness pack hook merge-guard` follow their runtime contracts instead of sysexits: exit 0 with a JSON deny envelope blocks in Claude Code, exit 2 with the reason on stderr blocks in Codex. A hook call that fails, for example on an unknown option or a missing argument, ends with exit 2 instead of 64 or 70 (a hook call: the first argument that names a command is `pack`, and the first later one that names a `pack` subcommand is `hook`), because a host lets the tool call run on any other non-zero code.
 
 ## 10. Implementation stack
 

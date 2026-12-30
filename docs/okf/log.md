@@ -2,6 +2,10 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-30T07:57:12Z, The doctor row of docs/CLI.md names both pack hooks: no claim of the doc rests on that wording. Re-stamped: codex-adapter-parity-gaps.md.
+
+- 2026-12-30T07:39:18Z, merge-guard is a second builtin pack (opt-in): the docs name both pack hooks, their shared block contract, the matchers per runtime and how the operator switches the new gate off, and the claims on the ledger were re-read against both hooks. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md, gate-kill-switch.md.
+
 - 2026-12-30T07:16:17Z, The event read and the block contract of the branch-protection hook moved into a shared module without a change of behaviour, and docs/CLI.md describes the merge-guard hook: the event fields, the matchers and the claims on what the branch-protection hook consults were re-read against the code, none changed. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md.
 
 - 2026-12-28T07:59:22Z, doctor runs `npm prefix -g` and `claude mcp list` with the reduced environment and tells a missing program from a missing interpreter (`src/cli/doctor/index.ts`, `docs/CLI.md`): none of the claims about the Codex checks, the pack expansion runtime or the hook comparison depends on it; the trust boundary doc was read against the branch-protection page, whose changed part is the exit code of a rejected hook line. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md.

@@ -330,6 +330,22 @@ describe("merge-guard: the command decides, the same under both runtimes", () =>
     });
   });
 
+  const UX = { cannot: "Not this merge.", required: ["the operator"], run: ["ask ${WHO}"] };
+  const UX_TEXT = "Not this merge.\n\nRequired:\n- the operator\n\nRun:\n  ask ${WHO}";
+  const withUx = (ux: unknown): Manifest =>
+    parseManifest({ version: 1, policy_packs: [{ name: "merge-guard", config: { ux } }] });
+  it.each<[string, string, unknown, string, string]>([
+    ["replaces the text of a recognised merge", ADMIN, UX, UX_TEXT, "BLOCK"],
+    ["does not replace the sentence of a command not read to its end", nest(40, "echo"), UX, DEEP, "BLOCK"],
+    ["is ignored with a warning when it is malformed", ADMIN, { cannot: "x" }, "stop and ask.", "harness pack hook merge-guard: config.ux ignored"],
+  ])("config.ux %s", async (_name, command, ux, text, note) => {
+    const run = await judge(bash(command), { manifest: withUx(ux) });
+    expect(run.verdict).toBe("refused");
+    if (text === UX_TEXT) expect(run.reason).toBe(UX_TEXT);
+    else expect(run.reason).toContain(text);
+    expect(run.stderr).toContain(note);
+  });
+
   it("reads a long command in linear time", async () => {
     // Each form costs minutes at this size when its scan is quadratic.
     const n = 200_000;

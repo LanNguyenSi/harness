@@ -4,7 +4,7 @@
 
 Active development is on `master`. Only the latest published release on npm is supported.
 
-harness gates agent tool calls. Vulnerabilities are treated as serious, above all: a bypass of the branch-protection hook (an edit on a protected branch that the hook should have refused), misuse of the `harness gate disable` / `enable` kill switch (restoring or removing hook state that belongs to another file), tampering with the integrity of the generated `settings.json` or the harness-managed block of `~/.codex/config.toml`, and manifest loading that accepts or acts on more than the operator declared (schema-injection in YAML config).
+harness gates agent tool calls. Vulnerabilities are treated as serious, above all: a bypass of the branch-protection hook (an edit on a protected branch that the hook should have refused) or of the merge-guard hook (a merge past the rules that it should have refused, within the boundary stated in [`docs/policy-packs/merge-guard.md`](docs/policy-packs/merge-guard.md#protection-boundary)), misuse of the `harness gate disable` / `enable` kill switch (restoring or removing hook state that belongs to another file), tampering with the integrity of the generated `settings.json` or the harness-managed block of `~/.codex/config.toml`, and manifest loading that accepts or acts on more than the operator declared (schema-injection in YAML config).
 
 ## Dependency Advisories
 

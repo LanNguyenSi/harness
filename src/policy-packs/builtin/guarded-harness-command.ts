@@ -50,40 +50,81 @@ const HARNESS_BINARY = "harness";
 // agent how to switch the gate off (disabling is operator-only, from an
 // un-hooked shell), so the hand-removal recovery lives in the docs only.
 
-/** What the guard writes to stderr when the binary is missing. No quote, `$` or backslash. */
-export const MISSING_BINARY_REASON =
-  "harness not found on PATH: branch protection cannot run, so this tool call is blocked. " +
-  "Ask the operator to fix the harness install or PATH; do not edit hook settings yourself.";
+/** What the guard writes to stderr when the binary is missing. `gate` takes no quote, `$` or backslash. */
+function missingBinaryReason(gate: string): string {
+  return (
+    `harness not found on PATH: ${gate} cannot run, so this tool call is blocked. ` +
+    "Ask the operator to fix the harness install or PATH; do not edit hook settings yourself."
+  );
+}
+
+/** The reason of the branch-protection line. */
+export const MISSING_BINARY_REASON = missingBinaryReason("branch protection");
 
 /** What the guard writes to stderr when the hook ended with a code other than 0 or 2. `$rc` is expanded by sh. */
 export const COULD_NOT_RUN_REASON =
   "harness hook could not run (exit $rc), so this tool call is blocked. " +
   "Ask the operator to fix the harness install or PATH; do not edit hook settings yourself.";
 
+// The builtin packs that ship a guarded line, and what stays refused while
+// that line cannot run, so apply and doctor name what each one really blocks.
+const GUARDED_PACKS = [
+  { pack: "branch-protection", blocked: "edits", refused: "every Write/Edit" },
+  { pack: "merge-guard", blocked: "shell calls", refused: "every shell call" },
+] as const;
+
+/** The builtin packs whose hook a guarded line among `commands` runs, each once, in a fixed order. */
+export function guardedPackNames(commands: readonly string[]): string[] {
+  const verbs = commands.map((c) => /^harness pack hook (\S+)/.exec(unwrapGuardedHarnessCommand(c) ?? "")?.[1]);
+  return GUARDED_PACKS.filter((p) => verbs.includes(p.pack)).map((p) => p.pack);
+}
+
+/**
+ * What a `harness` that cannot be found means for the installed guarded lines.
+ * `packs` is empty when the only guarded lines are hand-written ones.
+ */
+export function guardedOutageText(packs: readonly string[]): string {
+  const known = GUARDED_PACKS.filter((p) => packs.includes(p.pack));
+  if (known.length === 0) {
+    return "a guarded harness hook is installed: the tool calls it matches stay blocked until PATH is fixed.";
+  }
+  const installed = `${known.map((p) => p.pack).join(" and ")} hook${known.length > 1 ? "s are" : " is"} installed`;
+  const blocked = known.map((p) => p.blocked).join(" and ");
+  const refused = known.map((p) => p.refused).join(" and ");
+  return `the ${installed}: ${blocked} stay blocked (${refused} is refused) until PATH is fixed.`;
+}
+
+function hostWarningText(packs: readonly string[]): string {
+  const many = packs.length > 1;
+  const subject = packs.length === 0 ? "a guarded" : packs.join(" and ");
+  return (
+    `${subject} hook ${many ? "lines need" : "line needs"} a POSIX sh (/bin/sh); on native Windows ` +
+    `${many ? "they" : "it"} may not run and the ${many ? "gates" : "gate"} would fail open; run harness under WSL2`
+  );
+}
+
 /**
  * What apply and doctor say on a host without a POSIX `/bin/sh` when a guarded
- * hook line is wired. The line itself is not changed for that host.
+ * line is wired, naming its packs; `null` where `/bin/sh` is expected to
+ * exist. The line itself is not changed for that host.
  */
-export const GUARDED_HOOK_HOST_WARNING =
-  "branch-protection hook line needs a POSIX sh (/bin/sh); on native Windows it may not run and the gate would fail open; run harness under WSL2";
-
-/** The host warning for `platform`, or `null` where `/bin/sh` is expected to exist. */
-export function guardedHookHostWarning(platform: NodeJS.Platform): string | null {
-  return platform === "win32" ? GUARDED_HOOK_HOST_WARNING : null;
+export function guardedHookHostWarning(platform: NodeJS.Platform, packs: readonly string[]): string | null {
+  return platform === "win32" ? hostWarningText(packs) : null;
 }
 
 /**
  * The line a blocking harness hook runs. `subcommand` is everything after the
  * `harness` word (`pack hook branch-protection --runtime codex`); it must not
- * contain a single quote or a semicolon.
+ * contain a single quote or a semicolon. `gate` names, in the missing-binary
+ * reason, what cannot run.
  */
-export function guardedHarnessCommand(subcommand: string): string {
+export function guardedHarnessCommand(subcommand: string, gate = "branch protection"): string {
   if (subcommand.includes("'") || subcommand.includes(";")) {
     throw new Error("guardedHarnessCommand: the subcommand must not contain a single quote or a semicolon");
   }
   const script =
     `command -v ${HARNESS_BINARY} >/dev/null 2>&1 || ` +
-    `{ echo "${MISSING_BINARY_REASON}" >&2; exit 2; }; ` +
+    `{ echo "${missingBinaryReason(gate)}" >&2; exit 2; }; ` +
     `${HARNESS_BINARY} ${subcommand}; rc=$?; ` +
     `[ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || ` +
     `{ echo "${COULD_NOT_RUN_REASON}" >&2; exit 2; }; ` +

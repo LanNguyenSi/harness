@@ -15,14 +15,18 @@ handling), see [`for-humans.md`](for-humans.md).
    apply` materialises them into `settings.json`. Claude Code loads
    that and fires hooks at the events the manifest listed.
 2. When a gate hook fires, it decides from its own source of truth.
-   The shipped one, branch-protection, asks git for the branch of the
+   Two gates ship. branch-protection asks git for the branch of the
    directory the call writes into and refuses `Write` / `Edit` (or
    `apply_patch` on Codex) when git names a protected branch; it
-   consults no ledger and keeps no override marker.
+   consults no ledger and keeps no override marker. merge-guard (opt-in)
+   refuses a shell call that merges a pull request past the
+   repository's rules (`gh pr merge --admin`, or a direct call of the
+   merge endpoint or mutation).
 3. Your job, as the agent, is to work the way the gate expects: cut a
    feature branch (`git checkout -b <feature>`) before editing source
    in a repository whose default branches are protected, and read the
-   deny message for the exact command to run.
+   deny message for the exact command to run. A refused merge is for
+   the operator: stop and ask.
 
 ## Agent-facing block messages (`ux:` block)
 
@@ -96,12 +100,12 @@ operator-driven flows.
 | `init --probe` | read-only | prints a JSON snapshot of detected runtimes + MCPs + manifest; no writes. |
 | `adopt` | mutating | reverse engineers a manifest from an existing settings.json. |
 | `export` | read-only (writes a file only with `-o <file>`) | prints the merged effective manifest (the base manifest with the machine and `--project` override layers merged, exactly what every other verb loads) to stdout; `-o <file>` writes it to a file instead. |
-| `pack add / remove / list / reseed` | mutating (add/remove/reseed), read-only (list) | manages `policy_packs:` entries in the manifest. One builtin pack: `branch-protection`. `reseed <name>` pulls the shipped template's config back onto a drifted entry. |
+| `pack add / remove / list / reseed` | mutating (add/remove/reseed), read-only (list) | manages `policy_packs:` entries in the manifest. Two builtin packs: `branch-protection` and `merge-guard`. `reseed <name>` pulls the shipped template's config back onto a drifted entry. |
 | `doctor --target codex` | read-only | verifies Codex adapter wiring after `apply --runtime codex`. `--json` for machine-readable output. |
 | `doctor --target opencode` | read-only | verifies opencode adapter wiring after `apply --runtime opencode` (config artefact presence/banner + every projected MCP server's command resolves on PATH). `--json` for machine-readable output. |
 
 If a teammate asks "why did this gate fire", read the hook's stderr:
-the shipped gate decides at call time and says its reason there.
+a shipped gate decides at call time and says its reason there.
 harness itself reads no evidence-ledger rows; how to read old
 `policy_decision:` rows is in the removed section of
 [`docs/CLI.md`](CLI.md).

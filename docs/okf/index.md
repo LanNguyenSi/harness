@@ -33,8 +33,9 @@ are prose on purpose, not entries, so the check's two
 ## Invariants
 
 - [Evidence-ledger trust boundary](evidence-ledger-trust-boundary.md), the
-  agent-writable ledger never opens the one shipped enforcement gate
-  (branch-protection asks git, not the ledger); what the ledger is still
+  agent-writable ledger never opens a shipped enforcement gate
+  (branch-protection asks git, merge-guard reads the command, neither the
+  ledger); what the ledger is still
   for since the policy engine was removed in 1.0.0.
 - [Managed mutations validate the whole manifest](manifest-validation-scope.md),
   add/remove schema-validate the entire proposed harness.yaml; add's asset

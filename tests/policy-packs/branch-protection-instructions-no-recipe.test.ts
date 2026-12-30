@@ -7,6 +7,7 @@ import { stringify as yamlStringify } from "yaml";
 import { apply, GENERATED_DIRNAME } from "../../src/cli/apply/index.js";
 import { parseManifest } from "../../src/schema/index.js";
 import { resolve as resolveBranchProtection } from "../../src/policy-packs/builtin/branch-protection.js";
+import { resolve as resolveMergeGuard } from "../../src/policy-packs/builtin/merge-guard.js";
 import { KNOWN_RUNTIMES, type Runtime } from "../../src/policy-packs/runtime.js";
 import { KILL_SWITCH_WORD } from "./kill-switch-vocabulary.js";
 
@@ -45,6 +46,15 @@ describe("branch-protection instructions.md carries no gate-disable recipe", () 
     const doc = fs.readFileSync(path.join(REPO_ROOT, POINTER), "utf8");
     expect(doc).toContain("harness gate disable");
     expect(doc).toContain("enabled: false");
+  });
+});
+
+describe("merge-guard instructions.md carries no gate-disable recipe", () => {
+  it.each([...KNOWN_RUNTIMES])("%s: no kill-switch vocabulary, keeps the operator doc pointer", (rt) => {
+    const pack = parseManifest({ version: 1, policy_packs: [{ name: "merge-guard" }] }).policy_packs[0]!;
+    const text = resolveMergeGuard(pack, rt).contribution.files[0]?.content ?? "";
+    assertNoRecipe(text);
+    expect(text).toContain("docs/policy-packs/merge-guard.md");
   });
 });
 
@@ -103,6 +113,7 @@ describe("reader set of policy-pack instructions.md", () => {
     expect(hits).toEqual([
       "src/cli/apply/apply.ts",
       "src/policy-packs/builtin/branch-protection.ts",
+      "src/policy-packs/builtin/merge-guard.ts",
     ]);
     const applySrc = fs.readFileSync(path.join(REPO_ROOT, "src/cli/apply/apply.ts"), "utf8");
     expect(applySrc).toContain("## Runtime");

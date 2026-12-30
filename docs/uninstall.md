@@ -60,7 +60,8 @@ add a `warning:` line on stderr; the exit code does not change. Before
 from `# BEGIN harness-managed codex hooks` through
 `# END harness-managed codex hooks` that `harness apply --runtime codex
 --install` wrote, then restart Codex. If you remove the CLI first, the
-guarded hook line stays live and blocks every Codex `apply_patch`.
+guarded hook line stays live and blocks every Codex call its hook matches
+(`apply_patch` for branch-protection, every shell call for merge-guard).
 
 The config is found next to the settings home (`~/.codex/config.toml`,
 derived from `--home` as `<parent of --home>/.codex/config.toml`) unless

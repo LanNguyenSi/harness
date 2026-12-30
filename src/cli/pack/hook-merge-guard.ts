@@ -11,16 +11,17 @@
 // command, to honour `enabled: false`, so an ordinary shell call never depends
 // on it; one that does not load refuses the recognised command. The loader's
 // message is not repeated: the agent reads this output, and the message names
-// commands that write a manifest without this pack.
+// commands that write a manifest without this pack. The pack's `config.ux`
+// replaces the agent-facing text of a recognised merge.
 
+import { PACK_NAME } from "../../policy-packs/builtin/merge-guard.js";
+import { renderAgentFacing } from "../../runtime/agent-facing.js";
 import { findMergeInArgv, findMergeInShellText, type MergeFinding } from "../../runtime/merge-command.js";
 import { expandToolNameAliases } from "../../runtime/tool-name-aliases.js";
 import { type Manifest } from "../../schema/index.js";
 import { type LoaderOptions } from "../loader.js";
-import { loadManifestOrInjected, pickString } from "./hook-bootstrap.js";
+import { loadManifestOrInjected, parseConfigUx, pickString } from "./hook-bootstrap.js";
 import { openHookGate, type HookGateOptions, type HookGateResult } from "./hook-gate.js";
-
-const PACK_NAME = "merge-guard";
 
 export interface PackHookMergeGuardOptions extends LoaderOptions, HookGateOptions {
   /** Inject a manifest (test). */
@@ -106,10 +107,18 @@ export async function runPackHookMergeGuardCli(opts: PackHookMergeGuardOptions =
   const pack = manifest.policy_packs.find((p) => p.name === PACK_NAME);
   if (!pack) return gate.allow(`pack "${PACK_NAME}" not declared in manifest, allowing`);
   if (!pack.enabled) return gate.allow(`pack "${PACK_NAME}" is enabled:false, allowing`);
+  // A command that was not read to its end keeps the fixed sentence.
+  if (finding === "too-deep") {
+    return await gate.block(
+      FOUND[finding],
+      `merge-guard: refusing this command: ${FOUND[finding]}. A merge past the rules of the repository needs the operator.`,
+    );
+  }
+  const ux = parseConfigUx(pack.config["ux"], gate.stderr, "harness pack hook merge-guard");
   return await gate.block(
     FOUND[finding],
-    finding === "too-deep"
-      ? `merge-guard: refusing this command: ${FOUND[finding]}. A merge past the rules of the repository needs the operator.`
+    ux !== undefined
+      ? renderAgentFacing(ux, {})
       : `merge-guard: refusing this command: ${FOUND[finding]}. Such a merge needs the operator: stop and ask.`,
   );
 }

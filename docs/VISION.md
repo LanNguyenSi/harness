@@ -58,7 +58,7 @@ A control plane is only useful if it stands on real primitives. `harness` is not
 
 What's missing from the grounding pillar is not primitives but **wiring**. An agent should not have to know the ledger path or remember to register `grounding-mcp`; the configuration carries both. That is exactly the part harness does: the manifest declares `grounding.evidence_ledger.path`, and `harness apply` projects it onto the `tools.mcp[grounding-mcp]` entry as `EVIDENCE_LEDGER_DB`. harness itself reads and writes nothing in the ledger.
 
-The claim primitives stay where they are: claim gating is something the agent does through `grounding-mcp`, not something harness evaluates. Harness-side enforcement is one gate (branch-protection) plus the `harness gate disable` / `enable` kill switch; the rest of the control plane stays declarative.
+The claim primitives stay where they are: claim gating is something the agent does through `grounding-mcp`, not something harness evaluates. Harness-side enforcement is two gates (branch-protection and the opt-in merge-guard) plus the `harness gate disable` / `enable` kill switch; the rest of the control plane stays declarative.
 
 ### Tools
 
@@ -96,7 +96,7 @@ The capability is layered. *Manifest* diffs show what `harness.yaml` declares to
 
 **Dry-run.** Before a change lands, previewing it is straightforward: `harness apply --dry-run` prints the would-be diff and the restart hints without writing anything, and `harness diff --since-apply` shows what drifted since the last write. That is the difference between "edit and pray" and "edit, preview, commit".
 
-**One gate, one switch.** The rule that blocks is the branch-protection pack: a `PreToolUse` hook that asks git for the branch of each directory a tool call writes into and refuses on a protected branch or when git cannot answer. `harness gate disable` / `harness gate enable` is the operator kill switch over it. Everything else stays declarative: declare, validate, apply.
+**Two gates, one switch.** The rules that block are two packs: branch-protection, a `PreToolUse` hook that asks git for the branch of each directory a tool call writes into and refuses on a protected branch or when git cannot answer, and the opt-in merge-guard, which refuses a shell call that merges a pull request past the repository's rules. `harness gate disable` / `harness gate enable` is the operator kill switch over them. Everything else stays declarative: declare, validate, apply.
 
 ## 5. Positioning: what `harness` is and isn't
 
@@ -138,4 +138,4 @@ Everything that follows in `ARCHITECTURE.md` is downstream of those three belief
 
 A natural critique of a control plane that mostly observes is: legible configuration does not stop anything by itself. The answer is sequencing, not evasion. You cannot enforce a rule over a configuration surface you cannot read. Enforcement depends on knowing reliably what the configuration *is*: which manifest is in effect, which hooks are wired, which tools are healthy. If `harness validate` cannot catch a malformed manifest or a dead hook script reference, anything enforcing on top of it fires garbage, and every false positive becomes its own debugging incident. So the legible-configuration verbs (`describe`, `validate`, `doctor`, `diff`) are the floor, and enforcement is the wall built on top of it.
 
-The wall is deliberately one gate wide. The branch-protection pack blocks `Write`/`Edit` (Codex: `apply_patch`) when git names a protected branch for a directory the call writes into, or when git cannot answer, and `harness gate disable` / `harness gate enable` is the operator kill switch over it. Everything else harness does is declare, validate and apply. A single command like `harness doctor` already carries real value independent of any enforcement (it surfaces, for example, an MCP server whose health verb times out); the gate earns its keep where a rule must fire deterministically, and the floor makes that refusal debuggable.
+The wall is deliberately narrow: two gates. The branch-protection pack blocks `Write`/`Edit` (Codex: `apply_patch`) when git names a protected branch for a directory the call writes into, or when git cannot answer; the opt-in merge-guard pack blocks a shell call that merges a pull request past the repository's rules; `harness gate disable` / `harness gate enable` is the operator kill switch over both. Everything else harness does is declare, validate and apply. A single command like `harness doctor` already carries real value independent of any enforcement (it surfaces, for example, an MCP server whose health verb times out); the gate earns its keep where a rule must fire deterministically, and the floor makes that refusal debuggable.

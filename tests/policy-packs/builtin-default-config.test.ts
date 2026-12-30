@@ -29,6 +29,10 @@ describe("resolveBuiltinDefaultConfig", () => {
     expect(result?.ux).toEqual(branchProtectionDefaultUx());
   });
 
+  it("merge-guard: a builtin that ships no ux, so there is nothing to reseed or to drift from", () => {
+    expect(resolveBuiltinDefaultConfig(packWith("merge-guard"))).toBeNull();
+  });
+
   it("the removed understanding-before-execution pack is no longer a builtin: null", () => {
     const pack = { ...packWith("branch-protection"), name: "understanding-before-execution" };
     expect(resolveBuiltinDefaultConfig(pack)).toBeNull();

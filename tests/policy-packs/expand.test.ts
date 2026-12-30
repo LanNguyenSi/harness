@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { parse as parseToml } from "smol-toml";
+import { generateCodexConfig } from "../../src/cli/apply/generate-codex-config.js";
+import { generateSettings } from "../../src/cli/apply/generate-settings.js";
 import { expandPolicyPacks } from "../../src/policy-packs/expand.js";
 import { parseManifest } from "../../src/schema/index.js";
 
@@ -109,5 +112,60 @@ describe("expandPolicyPacks", () => {
     expect(
       r.warnings.some((w) => w.includes("collides with a manifest hooks")),
     ).toBe(true);
+  });
+});
+
+describe("the merge-guard builtin", () => {
+  // The line spelled out, so the test does not move with the builder.
+  const line = (args: string): string =>
+    `/bin/sh -c 'command -v harness >/dev/null 2>&1 || { echo "harness not found on PATH: the merge guard cannot run, so this tool call is blocked. ` +
+    `Ask the operator to fix the harness install or PATH; do not edit hook settings yourself." >&2; exit 2; }; ` +
+    `harness pack hook merge-guard${args}; rc=$?; [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || ` +
+    `{ echo "harness hook could not run (exit $rc), so this tool call is blocked. ` +
+    `Ask the operator to fix the harness install or PATH; do not edit hook settings yourself." >&2; exit 2; }; exit "$rc"'`;
+  type Emitted = { matcher: string; hooks: Array<{ command: string; timeout: number }> };
+
+  it.each([
+    {
+      runtime: "claude-code" as const,
+      matcher: "Bash|Monitor",
+      args: "",
+      artefact: "wired into the harness-managed `settings.json`:",
+      contract: "a JSON deny envelope",
+    },
+    {
+      runtime: "codex" as const,
+      matcher: "Bash|shell|exec_command|functions.exec_command",
+      args: " --runtime codex",
+      artefact: "wired into the `harness.generated/codex/config.toml`:",
+      contract: "exits 2 with the reason on stderr",
+    },
+  ])("on $runtime writes one hard PreToolUse blocker on $matcher", ({ runtime, matcher, args, artefact, contract }) => {
+    const base = buildManifest([{ name: "merge-guard" }]);
+    const r = expandPolicyPacks(base, runtime);
+    expect(r.warnings).toEqual([]);
+    expect(r.hooks.map((h) => [h.name, h.event, h.blocking, h.budget_ms])).toEqual([
+      ["policy-pack:merge-guard:pre-tool-use", "PreToolUse", "hard", 5000],
+    ]);
+    expect(r.files.map((f) => f.relativePath)).toEqual(["policy-packs/merge-guard/instructions.md"]);
+    expect(r.files[0]?.content).toContain(`## Runtime\n\n${runtime}\n`);
+    expect(r.files[0]?.content).toContain(contract);
+    expect(r.files[0]?.content).toContain(artefact);
+    expect(r.files[0]?.content).toContain(`(\`harness pack hook merge-guard${args}\`, blocking: hard)`);
+    // What the runtime reads: the matcher after the projection, and the line.
+    const manifest = { ...base, hooks: r.hooks };
+    const groups =
+      runtime === "codex"
+        ? (parseToml(generateCodexConfig(manifest).content) as { hooks: { PreToolUse: Emitted[] } }).hooks.PreToolUse
+        : (generateSettings(manifest).hooks["PreToolUse"] as unknown as Emitted[]);
+    expect(groups.map((g) => [g.matcher, g.hooks.map((h) => [h.command, h.timeout])])).toEqual([
+      [matcher, [[line(args), 5]]],
+    ]);
+  });
+
+  it("says on opencode that nothing is wired", () => {
+    const r = expandPolicyPacks(buildManifest([{ name: "merge-guard" }]), "opencode");
+    expect(r.files[0]?.content).toContain("**not wired** under `--runtime opencode`");
+    expect(r.files[0]?.content).not.toContain("wired into the");
   });
 });

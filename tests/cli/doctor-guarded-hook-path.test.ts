@@ -223,6 +223,46 @@ describe("escalateForGuardedHook: each input on its own", () => {
   });
 });
 
+describe("doctor: the missing-binary finding names what each installed pack blocks", () => {
+  const packs = (...names: string[]): string =>
+    manifestYaml(`policy_packs:\n${names.map((n) => `  - name: ${n}\n`).join("")}`);
+  const ownHook = NO_PACK.replace(
+    "hooks: []",
+    `hooks:\n  - name: my-guard\n    event: PreToolUse\n    match: "Write"\n    command: ${JSON.stringify(guardedHarnessCommand("doctor"))}\n    blocking: hard\n`,
+  );
+
+  it.each<[string, string, string]>([
+    [
+      "branch-protection",
+      packs("branch-protection"),
+      "the branch-protection hook is installed: edits stay blocked (every Write/Edit is refused) until PATH is fixed.",
+    ],
+    [
+      "merge-guard",
+      packs("merge-guard"),
+      "the merge-guard hook is installed: shell calls stay blocked (every shell call is refused) until PATH is fixed.",
+    ],
+    [
+      "both packs",
+      packs("merge-guard", "branch-protection"),
+      "the branch-protection and merge-guard hooks are installed: edits and shell calls stay blocked " +
+        "(every Write/Edit and every shell call is refused) until PATH is fixed.",
+    ],
+    [
+      "a hand-written guarded line that is no pack hook",
+      ownHook,
+      "a guarded harness hook is installed: the tool calls it matches stay blocked until PATH is fixed.",
+    ],
+  ])("%s", async (_name, yaml, outage) => {
+    const report = await runDoctor(yaml, [emptyDir("elsewhere")]);
+    expect(report.harnessBinary?.message).toBe(
+      `\`harness\` not found on the PATH doctor sees, and ${outage} ` +
+        "This checks doctor's own PATH; an agent started from a different environment is not covered.",
+    );
+    expect(report.npmGlobalBin?.consequence).toBe(`\`harness\` cannot be found on PATH and ${outage}`);
+  });
+});
+
 describe("doctor: a settings.json that still holds the bare line", () => {
   it("is reported as differing from the guarded line apply would write, not as a second entry", () => {
     const configPath = path.join(tmp, "harness.yaml");

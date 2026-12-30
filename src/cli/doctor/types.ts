@@ -245,7 +245,7 @@ export interface DoctorReport {
    */
   npmGlobalBin?: NpmBinReport;
   /**
-   * Present when a guarded blocking hook (branch-protection) is wired for a
+   * Present when a guarded blocking hook (branch-protection, merge-guard) is wired for a
    * hook runtime: whether `harness` resolves on the PATH doctor sees. An
    * error means the hook refuses every guarded tool call until the PATH is
    * fixed. Independent of `npmGlobalBin`, which only knows the npm prefix.
@@ -326,6 +326,8 @@ export interface HarnessBinaryReport {
 /** The guarded-hook host finding; see `DoctorReport.guardedHookHost`. */
 export interface GuardedHookHostReport {
   status: "warn";
+  /** The builtin packs among the wired guarded hooks; empty for hand-written lines only. */
+  packs?: string[];
   message: string;
 }
 export type {

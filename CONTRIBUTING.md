@@ -1,6 +1,6 @@
 # Contributing to harness
 
-Thanks for your interest. harness is a declarative control plane for agent harnesses: one YAML for grounding, tools, memory, hooks, and policy packs. Its PreToolUse hooks deny tool calls that violate the declared rules: the branch-protection hook asks git for the branch and refuses edits on a protected branch.
+Thanks for your interest. harness is a declarative control plane for agent harnesses: one YAML for grounding, tools, memory, hooks, and policy packs. Its PreToolUse hooks deny tool calls that violate the declared rules: the branch-protection hook asks git for the branch and refuses edits on a protected branch, and the merge-guard hook refuses a shell call that merges a pull request past the repository's rules.
 
 ## Issues
 

@@ -300,7 +300,9 @@ function snapshotTree(root: string): Record<string, string> {
 }
 
 describe("uninstall codex hook block: CLI output", () => {
-  const warningLine = (p: string): string => `warning: ${p} still holds a harness-managed Codex hook block`;
+  const warningLine = (p: string): string => 
+    `warning: ${p} still holds a harness-managed Codex hook block; remove it by hand before ` +
+    "`npm uninstall -g @lannguyensi/harness`, or its guarded hook lines will block every Codex call they match.";
 
   it.each([
     // [empty flag, the default it falls back to]

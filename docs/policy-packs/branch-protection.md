@@ -398,7 +398,8 @@ run harness under WSL2` as one warning when the platform is `win32` and a
 guarded hook is part of the expansion (also under `--dry-run` and in the
 `--json` `warnings`), and `harness doctor` reports the same text as a
 warning (`branch-protection hook host`, `guardedHookHost` in `--json`).
-Neither changes the generated files or the exit code. Run harness under
+With the [`merge-guard`](merge-guard.md) pack wired too, both texts name
+both packs. Neither changes the generated files or the exit code. Run harness under
 WSL2 on Windows.
 
 ## Test fixtures
