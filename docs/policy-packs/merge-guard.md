@@ -153,8 +153,9 @@ gate off for the agent, from an un-hooked operator shell:
 - Codex: `harness gate disable --runtime codex --matcher 'Bash|shell'`,
   then `harness gate enable --runtime codex`.
 - Permanently: set `enabled: false` on the entry and re-run `harness
-  apply` for each runtime you use, or `harness pack remove merge-guard`
-  and re-apply.
+  apply` for each runtime you use, or `harness pack
+  remove --force merge-guard` and re-apply (without
+  `--force` the command refuses a pack that was applied).
 
 `--matcher` is a substring filter over the matcher of each group.
 `--matcher Bash` therefore removes **every** group whose matcher contains

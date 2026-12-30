@@ -126,14 +126,21 @@ describe("the merge-guard builtin", () => {
   type Emitted = { matcher: string; hooks: Array<{ command: string; timeout: number }> };
 
   it.each([
-    { runtime: "claude-code" as const, matcher: "Bash|Monitor", args: "", contract: "a JSON deny envelope" },
+    {
+      runtime: "claude-code" as const,
+      matcher: "Bash|Monitor",
+      args: "",
+      artefact: "wired into the harness-managed `settings.json`:",
+      contract: "a JSON deny envelope",
+    },
     {
       runtime: "codex" as const,
       matcher: "Bash|shell|exec_command|functions.exec_command",
       args: " --runtime codex",
+      artefact: "wired into the `harness.generated/codex/config.toml`:",
       contract: "exits 2 with the reason on stderr",
     },
-  ])("on $runtime writes one hard PreToolUse blocker on $matcher", ({ runtime, matcher, args, contract }) => {
+  ])("on $runtime writes one hard PreToolUse blocker on $matcher", ({ runtime, matcher, args, artefact, contract }) => {
     const base = buildManifest([{ name: "merge-guard" }]);
     const r = expandPolicyPacks(base, runtime);
     expect(r.warnings).toEqual([]);
@@ -143,6 +150,8 @@ describe("the merge-guard builtin", () => {
     expect(r.files.map((f) => f.relativePath)).toEqual(["policy-packs/merge-guard/instructions.md"]);
     expect(r.files[0]?.content).toContain(`## Runtime\n\n${runtime}\n`);
     expect(r.files[0]?.content).toContain(contract);
+    expect(r.files[0]?.content).toContain(artefact);
+    expect(r.files[0]?.content).toContain(`(\`harness pack hook merge-guard${args}\`, blocking: hard)`);
     // What the runtime reads: the matcher after the projection, and the line.
     const manifest = { ...base, hooks: r.hooks };
     const groups =
@@ -152,5 +161,11 @@ describe("the merge-guard builtin", () => {
     expect(groups.map((g) => [g.matcher, g.hooks.map((h) => [h.command, h.timeout])])).toEqual([
       [matcher, [[line(args), 5]]],
     ]);
+  });
+
+  it("says on opencode that nothing is wired", () => {
+    const r = expandPolicyPacks(buildManifest([{ name: "merge-guard" }]), "opencode");
+    expect(r.files[0]?.content).toContain("**not wired** under `--runtime opencode`");
+    expect(r.files[0]?.content).not.toContain("wired into the");
   });
 });

@@ -337,7 +337,7 @@ describe("merge-guard: the command decides, the same under both runtimes", () =>
   it.each<[string, string, unknown, string, string]>([
     ["replaces the text of a recognised merge", ADMIN, UX, UX_TEXT, "BLOCK"],
     ["does not replace the sentence of a command not read to its end", nest(40, "echo"), UX, DEEP, "BLOCK"],
-    ["is ignored with a warning when it is malformed", ADMIN, { cannot: "x" }, "stop and ask.", "config.ux ignored"],
+    ["is ignored with a warning when it is malformed", ADMIN, { cannot: "x" }, "stop and ask.", "harness pack hook merge-guard: config.ux ignored"],
   ])("config.ux %s", async (_name, command, ux, text, note) => {
     const run = await judge(bash(command), { manifest: withUx(ux) });
     expect(run.verdict).toBe("refused");
