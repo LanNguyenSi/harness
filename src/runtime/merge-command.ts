@@ -408,7 +408,7 @@ class Scanner {
       }
       let backslashes = 0;
       while (src.charAt(lineEnd - 1 - backslashes) === "\\") backslashes += 1;
-      joined = heredoc.expands && backslashes % 2 === 1 && (joined || lineEnd - at > 1);
+      joined = heredoc.expands && backslashes % 2 === 1 && (joined || lineEnd - from > 1);
       at = lineEnd + 1;
     }
     // A further heredoc of the same line starts behind the delimiter's line end.
