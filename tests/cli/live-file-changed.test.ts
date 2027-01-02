@@ -333,17 +333,30 @@ describe("a live file that changed since it was read is not overwritten", () => 
     expect(fs.readdirSync(tmp).filter((n) => n.startsWith("config.toml.harness-backup-"))).toHaveLength(1);
   });
 
-  it("uninstall names the manifest copy it had already taken", async () => {
-    writeManifest();
+  it.each([
+    ["--apply", true],
+    ["--restore-from", true],
+    ["--apply", false],
+  ] as const)("uninstall %s names the manifest copy it had already taken (manifest present: %s)", async (mode, manifest) => {
+    if (manifest) writeManifest();
     fs.writeFileSync(settings, HOOKS);
+    const source = path.join(tmp, "source.json");
+    fs.writeFileSync(source, "{}\n");
     fault.onWrite = (p) => {
       if (p === settings) fs.writeFileSync(p, "{}\n");
     };
     const err = await refusalOf(() =>
-      uninstall({ homeDir: home, settingsPath: settings, apply: true, now: at(1), mcpExec: noSpawn }),
+      uninstall({
+        homeDir: home,
+        settingsPath: settings,
+        now: at(1),
+        mcpExec: noSpawn,
+        ...(mode === "--apply" ? { apply: true } : { restoreFrom: source }),
+      }),
     );
+    const refusal = `${settings} changed since harness read it; nothing was written to it, run the command again`;
     const copy = path.join(home, "harness.yaml.bak.uninstall.2026-01-01T00-00-01.000Z");
-    expect(fs.existsSync(copy)).toBe(true);
-    expect(err.message).toContain(`(the manifest was copied to ${copy})`);
+    expect(fs.existsSync(copy)).toBe(manifest);
+    expect(err.message).toBe(manifest ? `${refusal} (the manifest was copied to ${copy})` : refusal);
   });
 });

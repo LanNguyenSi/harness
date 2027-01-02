@@ -707,6 +707,18 @@ describe("gateDisable: another run writes between this run's read and its write"
     expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
   });
 
+  it("a retired snapshot that is gone by the time of the refusal does not replace the refusal's message", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    fs.writeFileSync(settingsPath, original);
+    during("settings", () => {
+      for (const name of fs.readdirSync(tmp).filter((n) => n.endsWith(".restored.json"))) fs.rmSync(path.join(tmp, name));
+      fs.writeFileSync(settingsPath, "{}\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+  });
+
   // The live snapshot sits beside a link, so both runs copy the merge to the
   // same new name beside the file it leads to.
   it.skipIf(process.platform === "win32")("two disables relocating one snapshot: the second refuses and keeps the first's copy", () => {
