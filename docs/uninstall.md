@@ -1,12 +1,18 @@
 # Uninstalling harness
 
 `harness uninstall` is the single-command teardown. Dry-run by default,
-`--apply` to mutate. `--apply` backs up `settings.json` (to
-`settings.json.bak.uninstall.<TS>`) before editing it, and records what
-it removed in `harness.uninstall.<TS>.json`. The rewritten `settings.json`,
-that backup and that record have mode `0600`. It deletes `harness.yaml`,
-`harness.lock` and `harness.generated/` without a backup; copy them
-first if you may want them back. The `harness.yaml.bak.<TS>` copies that
+`--apply` to mutate. `--apply` first copies a present `harness.yaml` (to
+`harness.yaml.bak.uninstall.<TS>`, mode `0600`) before it touches anything,
+then backs up `settings.json` (to `settings.json.bak.uninstall.<TS>`) before
+editing it, and records what it removed in `harness.uninstall.<TS>.json`. The
+manifest copy, the rewritten `settings.json`, that backup and that record all
+have mode `0600` and all carry the same timestamp. It deletes `harness.lock`
+and `harness.generated/` without a backup; copy them first if you may want
+them back. A `--restore-from` takes the same manifest copy before restoring.
+The manifest copy is byte-for-byte the manifest `--apply` deletes; it can hold
+the env values of MCP servers, and neither `harness uninstall` nor `harness
+doctor` nor any retention rule removes it, so it stays in the state root
+until you delete it yourself. The `harness.yaml.bak.<TS>` copies that
 `harness init` took of an overwritten manifest stay where they are; they can
 hold env values, so delete them yourself if you no longer want them.
 
@@ -16,7 +22,9 @@ hold env values, so delete them yourself if you no longer want them.
 the harness state root (`~/.harness/` by default, legacy `~/.claude/`
 for pre-`v0.24.0` installs; `HARNESS_HOME` and `--state` override it):
 
-- `harness.yaml` (the manifest itself).
+- `harness.yaml` (the manifest itself; `--apply` copies it to
+  `harness.yaml.bak.uninstall.<TS>` beside it, mode `0600`, before removing
+  it, and never prunes that copy).
 - `harness.lock` (the post-`apply` content-hash record).
 - `harness.generated/` (the rendered tree: `settings.json` overlays,
   hook scripts, policy-pack assets).
@@ -89,8 +97,10 @@ record cannot replace `settings.json`: any top-level
 `removedHookGroups`, `removedMcpServers`, `settingsBackupPath`,
 `settingsBeforeSha256`, `settingsAfterSha256` or `restoredFrom` key (in any
 shape, with or without `version`), or an object whose only key holds an
-object carrying one of those keys (one wrapper level, no deeper). A restore also removes the manifest, lock
-and generated tree and deregisters harness-owned MCP servers.
+object carrying one of those keys (one wrapper level, no deeper). A restore also copies the manifest
+aside first (the same `harness.yaml.bak.uninstall.<TS>` copy `--apply` takes),
+then removes the manifest, lock and generated tree and deregisters
+harness-owned MCP servers.
 
 Flags: `--home <path>` overrides the settings home `~/.claude/` (and,
 without `--state`, the state root too); `--state <path>` overrides the
