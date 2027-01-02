@@ -54,7 +54,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { ATOMIC_WRITE_TEMP_FLAGS, atomicWriteFile } from "../../io/atomic-write.js";
+import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
+import { createPrivateCopy } from "../apply/target-backup.js";
 import {
   type ClaudeMcpExec,
   manualRemoveLines,
@@ -473,6 +475,8 @@ function resolveSettingsPath(opts: UninstallOptions, homeDir: string): string {
 }
 
 interface ParsedSettings {
+  /** The bytes read; settings.json is rewritten only while it still holds them. */
+  bytes: Buffer;
   raw: string;
   obj: Record<string, unknown>;
   /** `hooks` block with each event's group array copied; no `hooks` key reads as no groups at all (the empty record). */
@@ -488,15 +492,16 @@ interface ParsedSettings {
  * doesn't exist (nothing to clean up; not an error).
  */
 function readSettings(settingsPath: string): ParsedSettings | null {
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = fs.readFileSync(settingsPath, "utf8");
+    bytes = fs.readFileSync(settingsPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw new UninstallError(
       `cannot read ${settingsPath}: ${(err as Error).message}`,
     );
   }
+  const raw = bytes.toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -531,7 +536,7 @@ function readSettings(settingsPath: string): ParsedSettings | null {
     mcpServers = rawMcp as Record<string, unknown>;
   }
 
-  return { raw, obj, hooks, mcpServers };
+  return { bytes, raw, obj, hooks, mcpServers };
 }
 
 function isHarnessOwnedCommand(command: string): boolean {
@@ -878,6 +883,52 @@ function buildInventory(opts: UninstallOptions): {
   };
 }
 
+/** A manifest is copied and removed only when it is one: reading a FIFO would block. */
+export function isRegularFile(filePath: string): boolean {
+  return fs.statSync(filePath).isFile();
+}
+
+/**
+ * After the manifest copy exists, an error names it: the manifest may be gone
+ * by then, and the copy is the way back.
+ */
+async function namingManifestCopy<T>(manifestBackup: string | null, teardown: () => Promise<T>): Promise<T> {
+  try {
+    return await teardown();
+  } catch (err) {
+    if (manifestBackup !== null && err instanceof Error) {
+      err.message = `${err.message} (the manifest was copied to ${manifestBackup})`;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Backup, then the record of the change, then settings.json. A write refused
+ * because settings.json changed since it was read removes the record again:
+ * it would describe a change that did not happen.
+ */
+function replaceSettings(
+  parsed: ParsedSettings,
+  settingsPath: string,
+  next: string,
+  backup: string,
+  snapPath: string,
+  snapshot: UninstallSnapshot,
+): void {
+  // Backup BEFORE we touch the live file. A failure here aborts cleanly.
+  atomicWriteFile(backup, parsed.raw);
+  // Snapshot lands BEFORE the live rewrite (same ordering rationale as
+  // `gate disable`: snapshot is the reversibility insurance).
+  atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`);
+  try {
+    atomicWriteFile(settingsPath, next, { baseline: liveBaseline(settingsPath, parsed.bytes) });
+  } catch (err) {
+    if (err instanceof LiveFileChangedError) fs.rmSync(snapPath, { force: true });
+    throw err;
+  }
+}
+
 /**
  * Copy a present `harness.yaml` to `harness.yaml.bak.uninstall.<TS>` beside
  * it (the settings-backup naming, same injectable clock) as the FIRST write
@@ -886,13 +937,11 @@ function buildInventory(opts: UninstallOptions): {
  * present (no copy, and no line about one in the output).
  *
  * The copy is byte-for-byte, mode `0600` whatever the original's mode is (a
- * manifest can hold the env values of MCP servers), and never follows a
- * symlink into the backup name: the destination is opened with the same
- * exclusive `O_WRONLY | O_CREAT | O_EXCL` (+ `O_NOFOLLOW` where the platform
- * has it) set `atomicWriteFile` uses, so a file, directory or planted symlink
- * already at the backup name makes the write fail instead of being
- * overwritten or followed, and a second uninstall in the same second never
- * clobbers an earlier copy. The copy is read through a symlinked manifest
+ * manifest can hold the env values of MCP servers), and an exclusive create
+ * (`createPrivateCopy`), so a file, directory or planted symlink already at
+ * the backup name makes the write fail instead of being overwritten or
+ * followed, and a second uninstall in the same second never clobbers an
+ * earlier copy. The copy is read through a symlinked manifest
  * (its current bytes are what removal destroys) but sits beside the link,
  * mirroring `backupTargetBeforeOverwrite` (`src/cli/apply/target-backup.ts`).
  *
@@ -906,7 +955,7 @@ function copyManifestAside(manifestPath: string | null, now: Date): string | nul
   if (manifestPath === null) return null;
   let bytes: Buffer;
   try {
-    if (!fs.statSync(manifestPath).isFile()) {
+    if (!isRegularFile(manifestPath)) {
       throw new UninstallError(
         `${manifestPath} is not a regular file; refusing to copy or remove it. ` +
           `Nothing was torn down; fix the manifest by hand and re-run.`,
@@ -920,26 +969,9 @@ function copyManifestAside(manifestPath: string | null, now: Date): string | nul
     );
   }
   const dest = backupPath(manifestPath, now);
-  let created = false;
   try {
-    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, 0o600);
-    // O_EXCL means openSync just created `dest`; anything written into it
-    // from here on is ours to remove if the copy then fails.
-    created = true;
-    try {
-      fs.writeFileSync(fd, bytes);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    createPrivateCopy(dest, bytes);
   } catch (err) {
-    if (created) {
-      try {
-        fs.unlinkSync(dest);
-      } catch {
-        // Best effort: the abort error below is what the operator sees.
-      }
-    }
     throw new UninstallError(
       `cannot write the manifest copy ${dest} (${(err as Error).message}); ` +
         `${manifestPath} was not removed and nothing else was torn down.`,
@@ -1033,9 +1065,6 @@ function writeSettingsWithRemovals(
   const backup = backupPath(inventory.settingsPath, now);
   const snapPath = snapshotPath(inventory.settingsPath, now);
 
-  // Backup BEFORE we touch the live file. A failure here aborts cleanly.
-  atomicWriteFile(backup, parsed.raw);
-
   const newObj: Record<string, unknown> = { ...parsed.obj };
   if (Object.keys(keptHooks).length === 0) {
     delete newObj["hooks"];
@@ -1061,10 +1090,7 @@ function writeSettingsWithRemovals(
     removedMcpServers,
   };
 
-  // Snapshot lands BEFORE the live rewrite (same ordering rationale as
-  // `gate disable`: snapshot is the reversibility insurance).
-  atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`);
-  atomicWriteFile(inventory.settingsPath, newSettings);
+  replaceSettings(parsed, inventory.settingsPath, newSettings, backup, snapPath, snapshot);
 
   return { backupPath: backup, snapshotPath: snapPath, removedHookGroups, removedMcpServers };
 }
@@ -1080,8 +1106,6 @@ function writeRestoreSnapshot(
   const afterSha = sha256Hex(restoredContent);
   const backup = backupPath(inventory.settingsPath, now);
   const snapPath = snapshotPath(inventory.settingsPath, now);
-
-  atomicWriteFile(backup, parsed.raw);
 
   // Inventory the would-be removals so the snapshot still records what
   // was overwritten, even though the restore is wholesale.
@@ -1116,8 +1140,7 @@ function writeRestoreSnapshot(
     restoredFrom: restoreSource,
   };
 
-  atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`);
-  atomicWriteFile(inventory.settingsPath, restoredContent);
+  replaceSettings(parsed, inventory.settingsPath, restoredContent, backup, snapPath, snapshot);
 
   return { backupPath: backup, snapshotPath: snapPath };
 }
@@ -1203,6 +1226,7 @@ export async function uninstall(opts: UninstallOptions = {}): Promise<UninstallR
   const now = opts.now ?? new Date();
 
   if (typeof opts.restoreFrom === "string" && opts.restoreFrom.length > 0) {
+    const restoreFrom = opts.restoreFrom;
     let restored: string;
     try {
       restored = fs.readFileSync(opts.restoreFrom, "utf8");
@@ -1248,26 +1272,28 @@ export async function uninstall(opts: UninstallOptions = {}): Promise<UninstallR
     // writeRestoreSnapshot touches settings.json, so a copy that cannot be
     // written leaves everything intact.
     const manifestBackup = copyManifestAside(inventory.manifestPath, now);
-    const { backupPath: bp, snapshotPath: sp } = writeRestoreSnapshot(
-      parsed,
-      inventory,
-      opts.restoreFrom,
-      restored,
-      now,
-    );
-    const removedFiles = removeFilesystemArtefacts(inventory);
-    const mcpRegistryRemovals = await removeRegisteredMcpServers(inventory, opts);
-    appendMcpRegistryWarnings(inventory, mcpRegistryRemovals);
-    return {
-      mode: "restore",
-      inventory,
-      restoredFrom: opts.restoreFrom,
-      backupPath: bp,
-      snapshotPath: sp,
-      manifestBackupPath: manifestBackup,
-      removedFiles,
-      mcpRegistryRemovals,
-    };
+    return namingManifestCopy(manifestBackup, async () => {
+      const { backupPath: bp, snapshotPath: sp } = writeRestoreSnapshot(
+        parsed,
+        inventory,
+        restoreFrom,
+        restored,
+        now,
+      );
+      const removedFiles = removeFilesystemArtefacts(inventory);
+      const mcpRegistryRemovals = await removeRegisteredMcpServers(inventory, opts);
+      appendMcpRegistryWarnings(inventory, mcpRegistryRemovals);
+      return {
+        mode: "restore",
+        inventory,
+        restoredFrom: restoreFrom,
+        backupPath: bp,
+        snapshotPath: sp,
+        manifestBackupPath: manifestBackup,
+        removedFiles,
+        mcpRegistryRemovals,
+      };
+    });
   }
 
   const needsSettingsRewrite =
@@ -1278,24 +1304,26 @@ export async function uninstall(opts: UninstallOptions = {}): Promise<UninstallR
   // written leaves everything intact.
   const manifestBackup = copyManifestAside(inventory.manifestPath, now);
 
-  let backup: string | null = null;
-  let snap: string | null = null;
-  if (parsed !== null && needsSettingsRewrite) {
-    const written = writeSettingsWithRemovals(parsed, inventory, now);
-    backup = written.backupPath;
-    snap = written.snapshotPath;
-  }
+  return namingManifestCopy(manifestBackup, async () => {
+    let backup: string | null = null;
+    let snap: string | null = null;
+    if (parsed !== null && needsSettingsRewrite) {
+      const written = writeSettingsWithRemovals(parsed, inventory, now);
+      backup = written.backupPath;
+      snap = written.snapshotPath;
+    }
 
-  const removedFiles = removeFilesystemArtefacts(inventory);
-  const mcpRegistryRemovals = await removeRegisteredMcpServers(inventory, opts);
-  appendMcpRegistryWarnings(inventory, mcpRegistryRemovals);
-  return {
-    mode: "apply",
-    inventory,
-    backupPath: backup,
-    snapshotPath: snap,
-    manifestBackupPath: manifestBackup,
-    removedFiles,
-    mcpRegistryRemovals,
-  };
+    const removedFiles = removeFilesystemArtefacts(inventory);
+    const mcpRegistryRemovals = await removeRegisteredMcpServers(inventory, opts);
+    appendMcpRegistryWarnings(inventory, mcpRegistryRemovals);
+    return {
+      mode: "apply",
+      inventory,
+      backupPath: backup,
+      snapshotPath: snap,
+      manifestBackupPath: manifestBackup,
+      removedFiles,
+      mcpRegistryRemovals,
+    };
+  });
 }

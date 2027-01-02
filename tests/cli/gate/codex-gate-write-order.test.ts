@@ -180,3 +180,60 @@ describe("codex install: the snapshots are retired only after the config is writ
     expect(listCodexSnapshots(tmp)).toEqual([snap]);
   });
 });
+
+// A second `gate disable` that runs to its end inside a write of the first,
+// the way a parallel process would, and other writes that land there.
+describe("codex gate disable: another run writes between this run's read and its write", () => {
+  /** Runs `other` once, right before the first write of a matching path. */
+  function during(matches: (filePath: string) => boolean, other: () => void): void {
+    failOn = (filePath) => {
+      if (matches(filePath)) {
+        failOn = () => null;
+        other();
+      }
+      return null;
+    };
+  }
+  const isSnapshot = (p: string): boolean => path.basename(p).startsWith("harness.gate-disable-codex.");
+
+  it.each([
+    ["before this run's snapshot, at another time", (p: string) => p.includes(".bak."), 2],
+    ["before this run's snapshot, in the same millisecond", (p: string) => p.includes(".bak."), 1],
+    ["after this run's snapshot", (p: string) => p === configPath, 2],
+  ] as const)("only one of two disables on different units succeeds: %s", (_name, matches, otherHour) => {
+    const installed = fs.readFileSync(configPath, "utf8");
+    during(matches, () => void disable("Bash", otherHour));
+
+    expect(() => disable("apply_patch", 1)).toThrow(/changed since harness read it/);
+
+    const live = listCodexSnapshots(tmp);
+    expect(live).toHaveLength(1);
+    expect(fs.readFileSync(live[0] ?? "", "utf8")).toContain('"matcher": "Bash"');
+    codexGateEnable({ configPath });
+    expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
+  });
+
+  it("two disables merging into one snapshot: the second to write it refuses and the first's merge stays", () => {
+    const installed = fs.readFileSync(configPath, "utf8");
+    disable("Bash", 1);
+    during(isSnapshot, () => void disable("apply_patch", 2));
+
+    expect(() => disable("apply_patch", 3)).toThrow(/changed since harness read it/);
+
+    codexGateEnable({ configPath });
+    expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
+  });
+
+  it("does not roll its merge back over a snapshot another run wrote since", () => {
+    const first = disable("apply_patch", 1);
+    during((p) => p === configPath, () => {
+      fs.writeFileSync(first.snapshotPath, "another run's snapshot\n");
+      fs.writeFileSync(configPath, "other\n");
+    });
+
+    expect(() => disable("Bash", 2)).toThrow(/config\.toml changed since/);
+
+    expect(fs.readFileSync(first.snapshotPath, "utf8")).toBe("another run's snapshot\n");
+    expect(fs.readFileSync(configPath, "utf8")).toBe("other\n");
+  });
+});

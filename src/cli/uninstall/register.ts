@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
 import { refuseEmptyPathOption } from "../register-gate-group.js";
 import { escapeControlCharsForDisplay } from "../../io/display-text.js";
-import { codexBlockWarning, codexRemovalStep, uninstall, UninstallError } from "./index.js";
+import { codexBlockWarning, codexRemovalStep, isRegularFile, uninstall, UninstallError } from "./index.js";
 
 export function registerUninstall(
   program: Command,
@@ -90,8 +90,10 @@ export function registerUninstall(
           if (inv.manifestPath) stdout(`  manifest:  ${inv.manifestPath}\n`);
           if (inv.manifestPath) {
             stdout(
-              `             (--apply first copies it to harness.yaml.bak.uninstall.<TS> beside it, mode 0600; ` +
-                `the copy can hold env secrets and stays until you delete it)\n`,
+              isRegularFile(inv.manifestPath)
+                ? `             (--apply first copies it to harness.yaml.bak.uninstall.<TS> beside it, mode 0600; ` +
+                    `the copy can hold env secrets and stays until you delete it)\n`
+                : `             (not a regular file: --apply refuses to copy or remove it)\n`,
             );
           }
           if (inv.lockPath) stdout(`  lock:      ${inv.lockPath}\n`);

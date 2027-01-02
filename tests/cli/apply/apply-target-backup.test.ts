@@ -435,3 +435,60 @@ describe("apply --target backup: retention", () => {
     expect(fs.existsSync(backupOf(target, 1))).toBe(true);
   });
 });
+
+describe("apply --target: a target that changed while the command held it is not overwritten", () => {
+  const bytes = (middle: number): Buffer =>
+    Buffer.concat([Buffer.from('{ "env": { "K": "'), Buffer.from([middle]), Buffer.from('" } }\n')]);
+  const write = (content: string | Buffer) => (p: string) => fs.writeFileSync(p, content);
+
+  // Every change lands during the confirmation prompt, after the read. The
+  // byte rows decode to the same text, absent and empty hold the same none.
+  it.each<[string, Buffer | string | null, (p: string) => void]>([
+    ["other bytes that decode to the same text", bytes(0xff), write(bytes(0xfe))],
+    ["an empty file where there was none", null, write("")],
+    ["no file where there was an empty one", "", (p) => fs.rmSync(p)],
+    ["a directory where there was no file", null, (p) => void fs.mkdirSync(p)],
+  ])("refuses, writing nothing and taking no backup: %s", async (_name, before, change) => {
+    writeManifest();
+    await apply({ homeDir: tmpHome });
+    const generatedDir = path.join(tmpHome, "harness.generated");
+    fs.appendFileSync(path.join(generatedDir, "settings.json"), "\n");
+    const target = targetPath();
+    if (before !== null) fs.writeFileSync(target, before);
+    const tree = snapshotTree(generatedDir);
+    const lock = fs.readFileSync(path.join(tmpHome, LOCK_BASENAME), "utf8");
+
+    const run = apply({
+      homeDir: tmpHome,
+      target,
+      merge: true,
+      overwriteDrift: true,
+      now: NOW,
+      prompt: async () => {
+        change(target);
+        return "yes";
+      },
+    });
+
+    await expect(run).rejects.toMatchObject({
+      exitCode: 1,
+      message: `${target} changed since harness read it; nothing was written to it, run the command again`,
+    });
+    expect(snapshotTree(generatedDir)).toEqual(tree);
+    expect(fs.readFileSync(path.join(tmpHome, LOCK_BASENAME), "utf8")).toBe(lock);
+    expect(backupNames(tmpHome)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a target that cannot be read is still reported by its backup, not as a change",
+    async () => {
+      writeManifest();
+      const target = targetPath();
+      fs.writeFileSync(target, "{}\n");
+      fs.chmodSync(target, 0o000);
+      await expect(apply({ homeDir: tmpHome, target, merge: true, now: NOW })).rejects.toThrow(
+        /cannot read .* to back it up before overwriting it/,
+      );
+    },
+  );
+});

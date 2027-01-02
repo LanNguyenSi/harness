@@ -70,6 +70,33 @@ export interface OverwriteBackupOptions {
 }
 
 /**
+ * Create `dest` holding `bytes`, mode 0600, never over or through anything
+ * already at that name (`ATOMIC_WRITE_TEMP_FLAGS`). A write or fsync that
+ * fails after the create removes the partial file. Throws the fs error; the
+ * caller words it. Also the manifest copy of `harness uninstall`.
+ */
+export function createPrivateCopy(dest: string, bytes: Buffer): void {
+  // O_EXCL means a returning openSync just created `dest`; from here on the
+  // file is ours to remove if the copy fails.
+  const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    try {
+      fs.unlinkSync(dest);
+    } catch {
+      // Best effort: the caller's abort error is what the operator sees.
+    }
+    throw err;
+  }
+}
+
+/**
  * Copy the current target file aside before the apply overwrites it, and
  * return the backup path (`<target>.bak.<ISO>` beside `targetPath`, the
  * gate's `backupPath` format, stamped with the apply's injectable clock).
@@ -98,26 +125,9 @@ export function backupTargetBeforeOverwrite(
   }
   if (nextContent !== undefined && current.equals(Buffer.from(nextContent, "utf8"))) return undefined;
   const dest = backupPath(targetPath, now);
-  let created = false;
   try {
-    const fd = fs.openSync(dest, ATOMIC_WRITE_TEMP_FLAGS, 0o600);
-    // O_EXCL means openSync just created `dest`; anything written into it
-    // from here on is ours to remove if the copy fails.
-    created = true;
-    try {
-      fs.writeFileSync(fd, current);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    createPrivateCopy(dest, current);
   } catch (err) {
-    if (created) {
-      try {
-        fs.unlinkSync(dest);
-      } catch {
-        // Best effort: the abort error below is what the operator sees.
-      }
-    }
     throw new HarnessExitError(`${command}: cannot write the ${subject} backup ${escapeControlCharsForDisplay(dest)} (${escapeControlCharsForDisplay((err as Error).message)}); ${escapeControlCharsForDisplay(targetPath)} was not written`, EX_FAIL);
   }
   // The copy is on disk: keep the newest few backups of this target and

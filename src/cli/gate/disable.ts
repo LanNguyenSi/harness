@@ -31,6 +31,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
 import { shellQuote } from "../shell-quote.js";
 import {
   backupPath,
@@ -56,6 +57,7 @@ import {
   SNAPSHOT_VERSION,
   snapshotPath,
   supersedeSnapshot,
+  unretireSnapshot,
 } from "./snapshot.js";
 
 const DEFAULT_SETTINGS_REL = path.join(".claude", "settings.json");
@@ -128,6 +130,8 @@ function resolveSettingsPath(opts: GateDisableOptions): string {
 }
 
 interface ParsedSettings {
+  /** The bytes read; the settings write goes ahead only while the file still holds them. */
+  bytes: Buffer;
   raw: string;
   obj: Record<string, unknown>;
   /** `hooks` block with each event's group array copied; no `hooks` key reads as no groups at all (the empty record). */
@@ -135,9 +139,9 @@ interface ParsedSettings {
 }
 
 function readSettings(settingsPath: string): ParsedSettings {
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = fs.readFileSync(settingsPath, "utf8");
+    bytes = fs.readFileSync(settingsPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       throw new GateDisableError(
@@ -146,6 +150,7 @@ function readSettings(settingsPath: string): ParsedSettings {
     }
     throw new GateDisableError(`cannot read ${settingsPath}: ${(err as Error).message}`);
   }
+  const raw = bytes.toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -166,7 +171,7 @@ function readSettings(settingsPath: string): ParsedSettings {
   // with its own message.
   const parsedHooks = parseSettingsHooks(obj);
   if (!parsedHooks.ok) throw new GateDisableError(settingsHooksRefusal(settingsPath, parsedHooks));
-  return { raw, obj, hooks: parsedHooks.hooks };
+  return { bytes, raw, obj, hooks: parsedHooks.hooks };
 }
 
 function summarizeGroup(group: unknown): string {
@@ -351,6 +356,8 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
         ? path.join(path.dirname(entry), path.basename(target.path))
         : target.path;
   const retired = retireSpent(spent, settingsPath, warn);
+  // A refused write disabled nothing, so the snapshots just retired are live again.
+  const unretire = (): void => retired.forEach((to, i) => unretireSnapshot(spent[i]!.path, to));
   // The snapshots still live after that retire, for a refusal that names the ones beside the file.
   const stillLive = found.live.filter((l) => !spent.includes(l));
 
@@ -411,12 +418,20 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   // is the operator's reversibility insurance, so we don't want to be
   // left in a "settings.json mutated but snapshot missing" state if the
   // process dies between the two writes.
-  const priorSnapshot = target === undefined || relocated ? undefined : fs.readFileSync(target.path, "utf8");
+  const priorSnapshot = target === undefined || relocated ? undefined : fs.readFileSync(target.path);
   // Written by this call alone: nothing earlier to put back if the settings write fails.
   const freshSnapshot = !relocated && priorSnapshot === undefined;
+  const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
   try {
-    atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`);
+    // The joined snapshot must still be the one read; a fresh one must not be
+    // there yet (another disable of the same millisecond takes the same name).
+    atomicWriteFile(
+      snapPath,
+      snapshotBody,
+      relocated ? {} : { baseline: liveBaseline(snapPath, priorSnapshot ?? "absent") },
+    );
   } catch (err) {
+    if (err instanceof LiveFileChangedError) unretire();
     throw (
       readOnlyTargetError(
         settingsPath,
@@ -430,8 +445,12 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
     );
   }
   try {
-    atomicWriteFile(entry, newSettings);
+    atomicWriteFile(entry, newSettings, { baseline: liveBaseline(entry, parsed.bytes) });
   } catch (err) {
+    const refused = err instanceof LiveFileChangedError;
+    if (refused) unretire();
+    // A refusal leaves no snapshot of a removal that did not happen.
+    if (refused && freshSnapshot) fs.rmSync(snapPath, { force: true });
     if (relocated || priorSnapshot !== undefined) {
       // The merged snapshot now describes a removal that never happened to
       // the file. Put the live snapshot back to what it was (a relocated
@@ -439,9 +458,14 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
       // that fails too, `gate enable` still restores it, because it leaves a
       // group the file still holds unchanged alone, and the operator is told so.
       try {
-        if (priorSnapshot !== undefined) atomicWriteFile(snapPath, priorSnapshot);
-        else fs.unlinkSync(snapPath);
+        // Only over this call's own merge: another disable's write is newer.
+        if (priorSnapshot !== undefined) {
+          atomicWriteFile(snapPath, priorSnapshot.toString("utf8"), {
+            baseline: liveBaseline(snapPath, Buffer.from(snapshotBody)),
+          });
+        } else fs.unlinkSync(snapPath);
       } catch (rollbackErr) {
+        if (rollbackErr instanceof LiveFileChangedError) throw err;
         throw new GateDisableError(
           `cannot write ${settingsPath}: ${(err as Error).message}; and the snapshot ${snapPath}, already merged, ` +
             `could not be put back (${(rollbackErr as Error).message}). ${settingsPath} still holds the groups this ` +

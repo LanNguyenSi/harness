@@ -16,6 +16,7 @@ import {
   readCodexManagedHookUnits,
 } from "../apply/install-codex-config.js";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
 import { GateDisableError, type GateDisableCandidate } from "./disable.js";
 import {
   CODEX_NEUTRALISED_HOOKS,
@@ -34,7 +35,7 @@ import {
   spentCodexSnapshot,
   toGateError,
 } from "./codex-snapshot.js";
-import { backupPath, sha256Hex } from "./snapshot.js";
+import { backupPath, sha256Hex, unretireSnapshot } from "./snapshot.js";
 
 export interface CodexGateDisableOptions {
   /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
@@ -69,15 +70,16 @@ export type CodexGateDisableResult =
 
 export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateDisableResult {
   const { requestedPath, configPath, namedPath } = resolveCodexConfig(opts, (m) => new GateDisableError(m));
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = fs.readFileSync(configPath, "utf8");
+    bytes = fs.readFileSync(configPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       throw new GateDisableError(`Codex config not found: ${requestedPath}; nothing to disable`);
     }
     throw new GateDisableError(`cannot read ${requestedPath}: ${(err as Error).message}`);
   }
+  const text = bytes.toString("utf8");
 
   let block: ReturnType<typeof readCodexManagedHookUnits>;
   try {
@@ -249,16 +251,37 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
   // A merge changes the live snapshot before the config, so a failed config
   // write puts the snapshot back as it was: a merged snapshot over an
   // unchanged config would name units that are still enabled.
-  const priorBody = live === undefined ? undefined : fs.readFileSync(live.path, "utf8");
+  const priorBody = live === undefined ? undefined : fs.readFileSync(live.path);
+  const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
+  // A refused write disabled nothing, so a snapshot just retired is live again.
+  const unretire = (): void => {
+    if (retired !== null) unretireSnapshot(retired.from, retired.to);
+  };
   atomicWriteFile(backup, text, { mode });
-  atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`, { mode });
   try {
-    atomicWriteFile(configPath, next, { mode });
+    // The joined snapshot must still be the one read; a fresh one must not be
+    // there yet (another disable of the same millisecond takes the same name).
+    atomicWriteFile(snapPath, snapshotBody, { mode, baseline: liveBaseline(snapPath, priorBody ?? "absent") });
   } catch (err) {
+    if (err instanceof LiveFileChangedError) unretire();
+    throw err;
+  }
+  try {
+    atomicWriteFile(configPath, next, { mode, baseline: liveBaseline(configPath, bytes) });
+  } catch (err) {
+    const refused = err instanceof LiveFileChangedError;
+    if (refused) unretire();
+    // A refusal leaves no snapshot of units that were not disabled.
+    if (refused && priorBody === undefined) fs.rmSync(snapPath, { force: true });
     if (priorBody !== undefined) {
       try {
-        atomicWriteFile(snapPath, priorBody, { mode });
+        // Only over this call's own merge: another disable's write is newer.
+        atomicWriteFile(snapPath, priorBody.toString("utf8"), {
+          mode,
+          baseline: liveBaseline(snapPath, Buffer.from(snapshotBody)),
+        });
       } catch (rollbackErr) {
+        if (rollbackErr instanceof LiveFileChangedError) throw err;
         throw new GateDisableError(
           `cannot write ${requestedPath}: ${(err as Error).message}; and the snapshot ${snapPath}, already merged, ` +
             `could not be put back (${(rollbackErr as Error).message}). Once the config can be written again, ` +

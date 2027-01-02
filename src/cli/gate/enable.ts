@@ -26,6 +26,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline } from "../apply/live-file.js";
 import {
   changedLabel,
   claudeEnableRefusal,
@@ -124,6 +125,8 @@ function resolveSettingsPath(opts: GateEnableOptions): string {
 }
 
 interface CurrentSettings {
+  /** The bytes read; the restore is written only while the file still holds them. */
+  bytes: Buffer;
   raw: string;
   obj: Record<string, unknown>;
   hooks: Record<string, unknown[]>;
@@ -131,9 +134,9 @@ interface CurrentSettings {
 
 /** `missingWayOut` ends the message when the file is not there: what to do with the live snapshot waiting for it. */
 function readCurrentSettings(settingsPath: string, missingWayOut: string): CurrentSettings {
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = fs.readFileSync(settingsPath, "utf8");
+    bytes = fs.readFileSync(settingsPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       throw new GateEnableError(
@@ -142,6 +145,7 @@ function readCurrentSettings(settingsPath: string, missingWayOut: string): Curre
     }
     throw new GateEnableError(`cannot read ${settingsPath}: ${(err as Error).message}`);
   }
+  const raw = bytes.toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -165,7 +169,7 @@ function readCurrentSettings(settingsPath: string, missingWayOut: string): Curre
         : `${settingsPath} \`hooks.${event}\` is not an array; refusing to operate.`,
     );
   }
-  return { raw, obj, hooks: parsedHooks.hooks };
+  return { bytes, raw, obj, hooks: parsedHooks.hooks };
 }
 
 export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
@@ -278,7 +282,7 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   }
 
   try {
-    atomicWriteFile(entry, newSettings);
+    atomicWriteFile(entry, newSettings, { baseline: liveBaseline(entry, current.bytes) });
   } catch (err) {
     if (entry === settingsOwnEntry(settingsPath) || !isReadOnlyWriteError(err)) throw err;
     // A copy in place of the link would not find the snapshot, which sits beside the file. Moving the snapshot

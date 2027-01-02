@@ -30,7 +30,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline/promises";
-import { atomicWriteFile } from "../../io/atomic-write.js";
+import { assertUnchanged, atomicWriteFile, readFileState, type FileState, type ReadBaseline } from "../../io/atomic-write.js";
 import {
   LOCK_BASENAME,
   buildLockEntriesWithWarnings,
@@ -86,6 +86,7 @@ import {
   type CodexConfigInstallResult,
 } from "./install-codex-config.js";
 import { backupTargetBeforeOverwrite } from "./target-backup.js";
+import { liveBaseline } from "./live-file.js";
 
 export { GENERATED_DIRNAME };
 export const SETTINGS_BASENAME = "settings.json";
@@ -558,20 +559,13 @@ export function resolveCodexConfigPath(target: string): string {
   return path.isAbsolute(spelled) ? spelled : `${process.cwd()}${path.sep}${spelled}`;
 }
 
-function readTargetJson(targetPath: string): {
+function parseTargetJson(state: FileState): {
   parsed: Record<string, unknown> | null;
   parseError: string | null;
 } {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(targetPath, "utf8");
-  } catch (e) {
-    const err = e as NodeJS.ErrnoException;
-    if (err.code === "EISDIR") {
-      return { parsed: null, parseError: "target path is a directory, not a file" };
-    }
-    return { parsed: null, parseError: null };
-  }
+  // An unreadable file is reported by the backup the write phase takes first.
+  if (typeof state === "string") return { parsed: null, parseError: null };
+  const raw = state.toString("utf8");
   if (raw.trim() === "") return { parsed: {}, parseError: null };
   let parsed: unknown;
   try {
@@ -971,6 +965,8 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   let targetContent: string | undefined;
   let targetMergeSummary: string | undefined;
   let targetChanged = false;
+  // The read of the target everything below is computed from.
+  let targetBaseline: ReadBaseline | undefined;
   if (targetPath) {
     if (opts.merge && opts.force) {
       throw new HarnessExitError(
@@ -999,8 +995,12 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       );
     }
     const targetExists = targetStat !== null;
+    // One read, before any prompt: the merge, the change decision and the
+    // write all go by these bytes.
+    const targetState = readFileState(targetPath);
+    targetBaseline = liveBaseline(targetPath, targetState);
     if (targetExists) {
-      const { parsed, parseError } = readTargetJson(targetPath);
+      const { parsed, parseError } = parseTargetJson(targetState);
       if (opts.merge) {
         if (parseError !== null) {
           throw new HarnessExitError(
@@ -1061,8 +1061,7 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       targetContent = settingsExpected.content;
     }
     if (targetContent !== undefined) {
-      const currentTargetContent = readOnDisk(targetPath);
-      targetChanged = currentTargetContent !== targetContent;
+      targetChanged = typeof targetState === "string" || targetState.toString("utf8") !== targetContent;
     }
   }
 
@@ -1298,12 +1297,42 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   // all already known; nothing the backup needs is computed below.
   let targetBackupPath: string | undefined;
   if (targetPath && targetContent !== undefined && targetChanged) {
+    // A target that no longer holds what was read gets no backup either.
+    if (targetBaseline !== undefined) assertUnchanged(targetPath, targetBaseline);
     // The prune's problems join `warnings` (printed through the CLI's io,
     // and carried in `--json`), never the process stderr directly.
     targetBackupPath = backupTargetBeforeOverwrite(targetPath, opts.now ?? new Date(), (m) => {
       warnings.push(m);
       opts.onWarning?.(m);
     });
+  }
+
+  // The live files (the target, the Codex config) are written first. A write
+  // refused because the file changed since it was read
+  // (`LiveFileChangedError`) then leaves no generated file without its record.
+  // Being ahead of the lock + .last-apply records also makes the recorded sha
+  // match what's actually on disk (and a crash between target-write and
+  // lock-write produces a re-applyable state, not a permanently-drifted lock).
+  let targetWritten = false;
+  if (targetPath && targetContent !== undefined && targetChanged) {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    // A target holding bytes a hand edit (or any earlier state) left behind
+    // was already copied to `<target>.bak.<timestamp>` above, before any
+    // write, so a hand-maintained hook group or a `--force` run never loses
+    // the file it replaces without a copy. A backup that could not be
+    // written aborted the apply before this point (see target-backup.ts).
+    atomicWriteFile(targetPath, targetContent, { baseline: targetBaseline });
+    targetWritten = true;
+  }
+
+  let codexInstallResult: CodexConfigInstallResult | undefined;
+  if (codexInstallPlan && codexInstallPlan.changed) {
+    codexInstallResult = writeCodexConfigInstall(codexInstallPlan, {
+      ...(opts.now !== undefined ? { now: opts.now } : {}),
+      ...(opts.onWarning !== undefined ? { onWarning: opts.onWarning } : {}),
+    });
+  } else if (codexInstallPlan) {
+    codexInstallResult = { ...codexInstallPlan, written: false };
   }
 
   // Only write generated files if anything in harness.generated/ actually
@@ -1334,32 +1363,6 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   // Assets the lock could not read are left out of it; name them in the
   // result's warnings so apply does not drop drift detection silently.
   warnings.push(...lockBuild.warnings);
-
-  // Target write happens BEFORE the lock + .last-apply records so the
-  // recorded sha matches what's actually on disk (and so a crash between
-  // target-write and lock-write produces a re-applyable state, not a
-  // permanently-drifted lock).
-  let targetWritten = false;
-  if (targetPath && targetContent !== undefined && targetChanged) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    // A target holding bytes a hand edit (or any earlier state) left behind
-    // was already copied to `<target>.bak.<timestamp>` above, before any
-    // write, so a hand-maintained hook group or a `--force` run never loses
-    // the file it replaces without a copy. A backup that could not be
-    // written aborted the apply before this point (see target-backup.ts).
-    atomicWriteFile(targetPath, targetContent);
-    targetWritten = true;
-  }
-
-  let codexInstallResult: CodexConfigInstallResult | undefined;
-  if (codexInstallPlan && codexInstallPlan.changed) {
-    codexInstallResult = writeCodexConfigInstall(codexInstallPlan, {
-      ...(opts.now !== undefined ? { now: opts.now } : {}),
-      ...(opts.onWarning !== undefined ? { onWarning: opts.onWarning } : {}),
-    });
-  } else if (codexInstallPlan) {
-    codexInstallResult = { ...codexInstallPlan, written: false };
-  }
 
   const lockEntriesWithTarget = appendTargetEntry(
     lockEntries,

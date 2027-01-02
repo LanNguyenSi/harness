@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command that rewrites `settings.json` or the Codex `config.toml` now compares the file, directly before it renames the new one into place, with the bytes it computed the new content from: `apply --target` (also across its `--overwrite-drift` prompt), the Codex config install, `gate disable` and `gate enable` of both runtimes, both forms of `uninstall` and the `mcpServers` cleanup of `init --interactive`. Before, a change made in between by another process (a second `harness gate disable`, the agent runtime, an editor) was overwritten and both sides reported success. The command now exits `1`, names the file, says that nothing was written to it and to run it again, and writes no generated file, record or gate snapshot for the change it did not make. `apply` writes the target and the Codex config before `harness.generated/` for that reason. The check is not a lock: a write between the comparison and the rename is still overwritten. The `uninstall` dry run no longer promises a manifest copy for a manifest that is not a regular file, and an `uninstall` that fails after taking the copy names it (#851).
 - A `SIGINT`, `SIGQUIT`, `SIGTERM` or `SIGHUP` that arrived while the last probe child was being released was lost: a library host without its own listener ran on instead of ending by the signal. The listeners now stay for two event-loop turns after the last child; a much shorter window before their removal remains (`docs/CLI.md`, `dd617f05`).
 
 ## [2.9.0] - 2026-12-30

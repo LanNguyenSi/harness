@@ -5,6 +5,38 @@ import { Document, parseDocument } from "yaml";
 
 export interface AtomicWriteOptions {
   mode?: number;
+  /** The read of a live file the content was computed from; see {@link assertUnchanged}. */
+  baseline?: ReadBaseline;
+}
+
+/** What a read of a file found: its bytes, no file at the path, or something that cannot be read. */
+export type FileState = Buffer | "absent" | "unreadable";
+
+export function readFileState(filePath: string): FileState {
+  try {
+    return fs.readFileSync(filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "ENOENT" ? "absent" : "unreadable";
+  }
+}
+
+export interface ReadBaseline {
+  state: FileState;
+  /** The error to throw when the file is no longer in that state. */
+  changed: () => Error;
+}
+
+/**
+ * The one comparison between a live file and the read its next content was
+ * computed from: bytes, not decoded text, and an absent file is not an empty
+ * one. It is no lock: a write that lands after it is not seen.
+ */
+export function assertUnchanged(filePath: string, baseline: ReadBaseline): void {
+  const now = readFileState(filePath);
+  const { state } = baseline;
+  const same = typeof now === "string" || typeof state === "string" ? now === state : now.equals(state);
+  if (!same) throw baseline.changed();
 }
 
 /**
@@ -51,6 +83,11 @@ export function randomTempSuffix(): string {
  * fsync, close, rename) removes it again; the one path never removed is the
  * one this call did not create.
  *
+ * With `options.baseline` the target is compared with it directly before the
+ * rename ({@link assertUnchanged}); when it differs the call throws, the temp
+ * file is removed and the target is not written. A write by another process
+ * between that comparison and the rename is still overwritten.
+ *
  * `suffix` is a seam for tests that plant a file at a chosen candidate name;
  * production callers never pass it.
  */
@@ -72,6 +109,7 @@ export function atomicWriteFile(
     } finally {
       fs.closeSync(fd);
     }
+    if (options.baseline !== undefined) assertUnchanged(filePath, options.baseline);
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     try {

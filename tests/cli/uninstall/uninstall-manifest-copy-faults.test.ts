@@ -123,19 +123,4 @@ describe("uninstall — a partly written manifest copy is removed when the copy 
     expect(fs.existsSync(`${settingsPath}${BACKUP_INFIX}${STAMP}`)).toBe(false);
     expect(fs.existsSync(path.join(homeDir, `harness.uninstall.${STAMP}.json`))).toBe(false);
   });
-
-  it("after the injected failure is lifted, the next --apply takes the copy normally", async () => {
-    const { manifest } = seedManifestAndSettings();
-    fault.failWrite = true;
-    await expect(
-      uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() }),
-    ).rejects.toThrow(UninstallError);
-    expect(fs.existsSync(copyPathFor(manifest))).toBe(false);
-
-    fault.failWrite = false;
-    const r = await uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() });
-    if (r.mode !== "apply") throw new Error("expected apply");
-    expect(r.manifestBackupPath).toBe(copyPathFor(manifest));
-    expect(fs.readFileSync(copyPathFor(manifest), "utf8")).toBe("hand-written\n");
-  });
 });

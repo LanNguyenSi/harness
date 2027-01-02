@@ -54,6 +54,7 @@ import {
   type EnsureMcpServersResult,
 } from "../../io/claude-mcp.js";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
 import { resolveGeneratedDir } from "../../io/generated-dir.js";
 import { readLastApply, type LastApplyRecord } from "../../io/last-apply.js";
 import { DEFAULT_OWNED_MCP_SERVERS } from "../uninstall/index.js";
@@ -363,6 +364,8 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
       // would both print a misleading message and retry a spawn that
       // must never happen under vitest. Re-throw before any of that.
       if (err instanceof HermeticSpawnViolationError) throw err;
+      // A file that changed under the wizard ends it with that one message.
+      if (err instanceof LiveFileChangedError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       const recoveryHint = `harness apply --target ${o.claudeSettingsPath} --merge --overwrite-drift`;
       o.stderr(`\nFailed to wire ${escapeControlCharsForDisplay(o.claudeSettingsPath)}: ${escapeControlCharsForDisplay(message)}\n`);
@@ -413,6 +416,7 @@ async function wireRuntime(o: WireRuntimeOpts): Promise<RuntimeApplyOutcome> {
     const recoveryHint = `harness apply --runtime codex --install${codexConfigFlag(o.codexConfigPath, "--codex-config")}`;
     return { runtime: "codex", apply: r, recoveryHint };
   } catch (err) {
+    if (err instanceof LiveFileChangedError) throw err;
     const message = err instanceof Error ? err.message : String(err);
     const recoveryHint = `harness apply --runtime codex --install${codexConfigFlag(o.codexConfigPath, "--codex-config")}`;
     o.stderr(`\nFailed to generate codex config: ${escapeControlCharsForDisplay(message)}\n`);
@@ -564,12 +568,13 @@ function migrateDeadSettingsMcpBlock(
   manifest: Manifest,
   lastApply: LastApplyRecord | null,
 ): string[] {
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = fs.readFileSync(o.claudeSettingsPath, "utf8");
+    bytes = fs.readFileSync(o.claudeSettingsPath);
   } catch {
     return []; // No settings.json (yet) — nothing to migrate.
   }
+  const raw = bytes.toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -594,7 +599,9 @@ function migrateDeadSettingsMcpBlock(
     [...ownedNames],
   );
   if (removedNames.length === 0) return [];
-  atomicWriteFile(o.claudeSettingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  atomicWriteFile(o.claudeSettingsPath, `${JSON.stringify(settings, null, 2)}\n`, {
+    baseline: liveBaseline(o.claudeSettingsPath, bytes),
+  });
   return removedNames;
 }
 

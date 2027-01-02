@@ -271,6 +271,19 @@ export function supersedeSnapshot(snapPath: string, warn: (message: string) => v
   return to;
 }
 
+/**
+ * Undo a retire made for a write that was then refused (the file changed since
+ * it was read), so the refusal leaves the snapshot live. Best effort: a rename
+ * that fails leaves the snapshot under its retired name.
+ */
+export function unretireSnapshot(livePath: string, retiredPath: string): void {
+  try {
+    fs.renameSync(retiredPath, livePath);
+  } catch {
+    // The refusal being reported is the error worth showing.
+  }
+}
+
 /** Retire `snapPath` (rename it, keep it for audit, newest 5) and return the new path. `warn` is the caller's sink for retention problems (see `supersedeSnapshot`). */
 export function retireSnapshot(snapPath: string, warn: (message: string) => void): string {
   const to = retiredSnapshotPath(snapPath);
