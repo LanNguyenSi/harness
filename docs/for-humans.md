@@ -154,7 +154,9 @@ after `harness add mcp` you run the command that `harness doctor`
 prints under "Claude Code MCP Registration".
 
 If the target exists and you pass neither `--merge` nor `--force`,
-`apply` refuses with a clear hint instead of clobbering. `--force`
+`apply` refuses with a clear hint instead of clobbering, unless the
+target already holds exactly the bytes apply would write: it is then in
+sync and nothing is written to it. `--force`
 overwrites with the generated content as-is (no merge). Before
 overwriting an existing target that this apply is about to change, apply
 first copies the current file to `<target>.bak.<timestamp>` beside it,

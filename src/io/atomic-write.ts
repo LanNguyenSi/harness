@@ -131,7 +131,7 @@ export function randomTempSuffix(): string {
  */
 export function atomicWriteFile(
   filePath: string,
-  content: string,
+  content: string | Buffer,
   options: AtomicWriteOptions = {},
   suffix: () => string = randomTempSuffix,
 ): WrittenFile {
@@ -143,7 +143,8 @@ export function atomicWriteFile(
   try {
     let written: WrittenFile;
     try {
-      fs.writeSync(fd, content);
+      // Type only: no single `writeSync` overload takes the union.
+      fs.writeSync(fd, content as string);
       fs.fsyncSync(fd);
       const { dev, ino } = fs.fstatSync(fd, { bigint: true });
       written = { path: filePath, dev, ino };

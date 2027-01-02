@@ -1285,13 +1285,18 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
     if (lockDrift.length > 0) {
       writeLock(lockPath, lockEntriesWithTarget);
     } else if (previousLock === null || lockLacksCurrentTargetEntry) {
+      // The repair adds and never removes: the entries of the other targets
+      // stay as recorded, so a hand edit of one is still reported.
+      const otherTargetEntries = (previousLock ?? []).filter(
+        (e) => e.kind === "target" && e.path !== targetPath,
+      );
       // The only reason to write here is repairing what a late failure of an
       // earlier apply left out, not recording a change this run makes: when
       // the lock cannot be written, nothing of this run's outcome changes -
       // a warning names the lock and the cause, and the next apply writes it
       // again. A rewrite after asset drift keeps its posture.
       try {
-        writeLock(lockPath, lockEntriesWithTarget);
+        writeLock(lockPath, [...lockEntriesWithTarget, ...otherTargetEntries]);
       } catch (err) {
         const why = escapeControlCharsPerLineForDisplay(
           err instanceof Error ? err.message : String(err),
@@ -1481,7 +1486,12 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       warnings.push(m);
       opts.onWarning?.(m);
     });
-    throw lateApplyFailure(writtenLiveFiles, err, opts.strictLock === true);
+    // `--strict-lock` would refuse the retry only over a live file the
+    // previous lock records.
+    const strictRetryRefused =
+      opts.strictLock === true &&
+      (previousLock ?? []).some((e) => writtenLiveFiles.some((w) => w.filePath === e.path));
+    throw lateApplyFailure(writtenLiveFiles, err, strictRetryRefused);
   }
 
   const result: ApplyResult = {
@@ -1522,9 +1532,11 @@ interface LiveFileWrite {
 /**
  * Puts the `harness.generated/` files a failed write phase wrote back to the
  * bytes they held, and removes the ones it created (`.last-apply` included,
- * which is the record of exactly those bytes). Only while each file still
- * holds what this run wrote: a file someone else changed since is left as it
- * is and named in a warning. Leaving the new content behind would make the
+ * which is the record of exactly those bytes). A file is touched only when
+ * its current bytes were read and equal the bytes this run wrote: one that
+ * someone else changed or removed since, that cannot be read, or whose
+ * written bytes could not be read back is left as it is and named in a
+ * warning (a file this run created and that is gone needs none). Leaving the new content behind would make the
  * next apply read a harness-written file as an operator's hand-edit and
  * refuse on it instead of finishing the job it started. The live file is not
  * touched: the operator is told about it, and the bytes it replaced are in
@@ -1547,26 +1559,17 @@ function undoGeneratedWrites(
   for (const w of writes) {
     const refused = "the next apply will refuse on it until --overwrite-drift";
     try {
-      let current: Buffer | null;
-      try {
-        current = fs.readFileSync(w.path);
-      } catch {
-        current = null;
-      }
-      const tamperedWith =
-        current !== null && w.wrote !== null && !current.equals(w.wrote);
+      const current = readFileState(w.path);
+      const holdsWrittenBytes =
+        typeof current !== "string" && w.wrote !== null && current.equals(w.wrote);
       if (w.previous !== null) {
-        if (tamperedWith) {
-          // Someone else wrote this file since this run did: their bytes stay.
+        if (holdsWrittenBytes) atomicWriteFile(w.path, w.previous);
+        else {
           warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back: it no longer holds what harness apply wrote, so ${refused}`);
-        } else {
-          // `fs.writeSync` takes a Buffer's bytes raw; the declared `string`
-          // type is what every forward writer passes, not a promise about reads.
-          atomicWriteFile(w.path, w.previous as unknown as string);
         }
       } else if (w.wasThere) warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back: harness apply did not read its previous content, so ${refused}`);
-      else if (tamperedWith) warn(`cannot remove ${escapeControlCharsForDisplay(w.path)}: it no longer holds what harness apply wrote, so ${refused}`);
-      else fs.rmSync(w.path, { force: true });
+      else if (holdsWrittenBytes) fs.rmSync(w.path, { force: true });
+      else if (current !== "absent") warn(`cannot remove ${escapeControlCharsForDisplay(w.path)}: it no longer holds what harness apply wrote, so ${refused}`);
     } catch (err) {
       const why = escapeControlCharsPerLineForDisplay(err instanceof Error ? err.message : String(err));
       warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back (${why}); ${refused}`);
@@ -1583,16 +1586,16 @@ function undoGeneratedWrites(
  * again with the same options: a bare `harness apply` would reuse neither the
  * omitted `--target` nor `--runtime`/`--install`/`--overwrite-drift`, and
  * with the cause removed that same command writes what is missing and ends
- * in the same files as an undisturbed one. A run started with `--strict-lock`
- * is told to drop it for the retry: the failed run rewrote a live file
- * `harness.lock` still records as it was, so `--strict-lock` would refuse the
- * retry on that drift. A failure that left no live file written has nothing
+ * in the same files as an undisturbed one. With `strictRetryRefused` (a run
+ * started with `--strict-lock` that rewrote a live file `harness.lock` still
+ * records as it was) the operator is told to drop the flag for the retry,
+ * which would otherwise refuse on that drift. A failure that left no live file written has nothing
  * to add, so the cause is returned as it is.
  */
 function lateApplyFailure(
   written: readonly LiveFileWrite[],
   cause: unknown,
-  strictLock: boolean,
+  strictRetryRefused: boolean,
 ): unknown {
   if (written.length === 0) return cause;
   const named = written
@@ -1603,7 +1606,7 @@ function lateApplyFailure(
     )
     .join("; ");
   const causeText = escapeControlCharsPerLineForDisplay(cause instanceof Error ? cause.message : String(cause));
-  const retry = strictLock
+  const retry = strictRetryRefused
     ? "run the same command again with the same options, but without --strict-lock: harness.lock still records the live file named as it was before this run, and --strict-lock would refuse the retry on that drift"
     : "run the same command again with the same options";
   return new HarnessExitError(
