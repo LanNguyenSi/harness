@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2027-01-02T13:42:15Z, apply and the Codex backup: late-failure message, rollback and lock repair; the claims on runtime selection, the install and the gate's messages were read against the change and hold. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
+
 - 2027-01-02T12:32:21Z, simultaneous gate disable and enable runs check after their second step (`src/cli/gate/`, `docs/CLI.md`): the section on simultaneous runs is new, the other claims were read against the change and hold. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
 
 - 2027-01-02T09:31:38Z, read against the live config comparison of apply, gate, uninstall and init; the statements still hold. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.

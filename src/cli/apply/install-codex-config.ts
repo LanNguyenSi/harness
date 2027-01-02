@@ -2271,6 +2271,38 @@ function timestampForBackup(now: Date): string {
   return now.toISOString().replace(/[:.]/g, "-");
 }
 
+/**
+ * Writes the install's backup of the config it is about to rewrite, as
+ * `<backupBase>.harness-backup-<stamp>`, and returns its path and identity.
+ *
+ * The stamp is part of the name retention and {@link latestCodexInstallBackup}
+ * read, so a name that is already taken (another install of the same
+ * millisecond, a run that died with its backup on disk) is left exactly as it
+ * is and this backup takes the next free millisecond of the same format: the
+ * next backup is never a lost one. Every attempt is an exclusive create, so
+ * neither the file this writes nor the files it steps over are ever replaced.
+ * Each taken name is a file in this directory, so the scan ends as soon as the
+ * directory holds no further consecutive stamp.
+ */
+function writeInstallBackup(
+  backupBase: string,
+  content: string,
+  mode: number,
+  now: Date,
+): { path: string; written: WrittenFile } {
+  for (let ms = 0; ; ms++) {
+    const backupPath = `${backupBase}.harness-backup-${timestampForBackup(new Date(now.getTime() + ms))}`;
+    try {
+      return {
+        path: backupPath,
+        written: atomicWriteFile(backupPath, content, { mode, ...newFile(backupPath) }),
+      };
+    } catch (err) {
+      if (!(err instanceof LiveFileChangedError)) throw err;
+    }
+  }
+}
+
 const INSTALL_BACKUP_STAMP_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/;
 
 /** The time of the newest install that rewrote the config at `filePath`, in
@@ -2447,20 +2479,16 @@ export function writeCodexConfigInstall(
     // file, so it need not share the target's filesystem; only the atomic
     // write of the target itself (temp file plus rename) must.
     const backupBase = plan.linkPath ?? plan.configPath;
-    const backupPath = `${backupBase}.harness-backup-${timestampForBackup(opts.now ?? new Date())}`;
-    // Only a backup whose name was free is this call's to remove again.
-    let ownBackup: WrittenFile | undefined;
-    try {
-      ownBackup = atomicWriteFile(backupPath, plan.currentContent, { mode, ...newFile(backupPath) });
-    } catch (err) {
-      if (!(err instanceof LiveFileChangedError)) throw err;
-      atomicWriteFile(backupPath, plan.currentContent, { mode });
-    }
+    const backup = writeInstallBackup(backupBase, plan.currentContent, mode, opts.now ?? new Date());
+    const backupPath = backup.path;
+    // The backup this call wrote under a free name, so it is this call's to
+    // remove again if the config write below refuses.
+    const ownBackup = backup.written;
     try {
       atomicWriteFile(plan.configPath, plan.nextContent, write);
     } catch (err) {
       // A backup file dates the gate's snapshots, and this install rewrote nothing.
-      if (err instanceof LiveFileChangedError && ownBackup !== undefined) removeOwnFile(ownBackup);
+      if (err instanceof LiveFileChangedError) removeOwnFile(ownBackup);
       throw err;
     }
     result = { ...plan, backupPath, written: true };

@@ -43,6 +43,7 @@ import {
 import { mergeSettings, summarizeMerge } from "../../io/merge-settings.js";
 import {
   buildLastApply,
+  lastApplyPath,
   readLastApply,
   sha256Hex,
   verifyLastApplyIntegrity,
@@ -68,7 +69,7 @@ import {
 import { parseManifest, type Manifest } from "../../schema/index.js";
 import { formatPostureWarning, originalIndex } from "../../schema/removed-keys.js";
 import { EX_FAIL, EX_NOINPUT, HarnessExitError } from "../exit-codes.js";
-import { escapeControlCharsForDisplay } from "../../io/display-text.js";
+import { escapeControlCharsForDisplay, escapeControlCharsPerLineForDisplay } from "../../io/display-text.js";
 import { loadManifest } from "../loader.js";
 import { GENERATED_DIRNAME, resolveGeneratedDir } from "../../io/generated-dir.js";
 import { resolveHomeDir } from "../../runtime/home-dir.js";
@@ -726,6 +727,17 @@ function readOnDisk(filePath: string): string | null {
   }
 }
 
+/** The file's bytes as they are, or null when they cannot be read: the undo
+ * set of a failed write phase keeps and restores these undecoded, so a file
+ * that is not valid UTF-8 comes back byte-identical. */
+function readRawBytes(filePath: string): Buffer | null {
+  try {
+    return fs.readFileSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
 function buildPrevManifestForHints(record: LastApplyRecord | null): Manifest | null {
   if (!record?.manifest) return null;
   // Reject a snapshot whose stored sha256 disagrees with the recorded
@@ -1039,6 +1051,16 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
         targetMergeSummary = summarizeMerge(targetPath, mergeResult);
       } else if (opts.force) {
         targetContent = settingsExpected.content;
+      } else if (
+        Buffer.isBuffer(targetState) &&
+        targetState.equals(Buffer.from(settingsExpected.content, "utf8"))
+      ) {
+        // The target already holds exactly the bytes this apply would write:
+        // it is in sync, not something to refuse. This is what lets the retry
+        // of an apply that failed after writing the target finish the job
+        // instead of meeting "target exists"; every other existing target is
+        // refused as before.
+        targetContent = settingsExpected.content;
       } else {
         return {
           manifestPath,
@@ -1238,14 +1260,51 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
       ...(opts.project !== undefined ? { projectName: opts.project } : {}),
     });
     warnings.push(...noChangeBuild.warnings);
-    if (lockDrift.length > 0) {
-      const refreshedWithTarget = appendTargetEntry(
-        noChangeBuild.entries,
-        targetPath,
-        targetContent,
-        previousLock,
+    // Rewrite the lock on asset drift (so the drift is not "sticky"), when
+    // there is no lock at all, and when this run passed --target but the lock
+    // holds no entry for it or none with the sha of the content this run
+    // found in the target: a `harness.lock` a late failure of an earlier
+    // apply left behind or out of date (or an operator deleted) would
+    // otherwise never catch up, because nothing else on this path writes one.
+    const lockEntriesWithTarget = appendTargetEntry(
+      noChangeBuild.entries,
+      targetPath,
+      targetContent,
+      previousLock,
+    );
+    const targetSha =
+      targetContent !== undefined
+        ? crypto.createHash("sha256").update(targetContent).digest("hex")
+        : undefined;
+    const lockLacksCurrentTargetEntry =
+      targetPath !== undefined &&
+      targetSha !== undefined &&
+      !(previousLock ?? []).some(
+        (e) => e.kind === "target" && e.path === targetPath && e.sha256 === targetSha,
       );
-      writeLock(lockPath, refreshedWithTarget);
+    if (lockDrift.length > 0) {
+      writeLock(lockPath, lockEntriesWithTarget);
+    } else if (previousLock === null || lockLacksCurrentTargetEntry) {
+      // The repair adds and never removes: the entries of the other targets
+      // stay as recorded, so a hand edit of one is still reported.
+      const otherTargetEntries = (previousLock ?? []).filter(
+        (e) => e.kind === "target" && e.path !== targetPath,
+      );
+      // The only reason to write here is repairing what a late failure of an
+      // earlier apply left out, not recording a change this run makes: when
+      // the lock cannot be written, nothing of this run's outcome changes -
+      // a warning names the lock and the cause, and the next apply writes it
+      // again. A rewrite after asset drift keeps its posture.
+      try {
+        writeLock(lockPath, [...lockEntriesWithTarget, ...otherTargetEntries]);
+      } catch (err) {
+        const why = escapeControlCharsPerLineForDisplay(
+          err instanceof Error ? err.message : String(err),
+        );
+        warnings.push(
+          `cannot write ${escapeControlCharsForDisplay(lockPath)} (${why}); the next apply writes the lock again`,
+        );
+      }
     }
     if (recoveredMissingLastApply) {
       const refreshedMemoryDirs = collectMemoryDirSnapshots(noChangeBuild.entries);
@@ -1313,72 +1372,127 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
   // Being ahead of the lock + .last-apply records also makes the recorded sha
   // match what's actually on disk (and a crash between target-write and
   // lock-write produces a re-applyable state, not a permanently-drifted lock).
+  //
+  // Every live file this run has written, with where the bytes it replaced
+  // are (absent when the write created the file). A step after the first of
+  // them that fails - the other live write, a `harness.generated/` file,
+  // `.last-apply`, `harness.lock` - leaves live config changed without its
+  // records, so `lateApplyFailure` names them, their backups or their
+  // newness, the cause, and the way forward.
+  const writtenLiveFiles: LiveFileWrite[] = [];
+  // What this run wrote into `harness.generated/`, with what each file held
+  // before and what the write left behind, so a failure further down can put
+  // them back (`undoGeneratedWrites`). The previous bytes are kept as they
+  // are, not decoded: a file that is not valid UTF-8 comes back undamaged.
+  const generatedWrites: {
+    path: string;
+    wasThere: boolean;
+    previous: Buffer | null;
+    wrote: Buffer | null;
+  }[] = [];
   let targetWritten = false;
-  if (targetPath && targetContent !== undefined && targetChanged) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    // A target holding bytes a hand edit (or any earlier state) left behind
-    // was already copied to `<target>.bak.<timestamp>` above, before any
-    // write, so a hand-maintained hook group or a `--force` run never loses
-    // the file it replaces without a copy. A backup that could not be
-    // written aborted the apply before this point (see target-backup.ts).
-    atomicWriteFile(targetPath, targetContent, { baseline: targetBaseline });
-    targetWritten = true;
-  }
-
   let codexInstallResult: CodexConfigInstallResult | undefined;
-  if (codexInstallPlan && codexInstallPlan.changed) {
-    codexInstallResult = writeCodexConfigInstall(codexInstallPlan, {
-      ...(opts.now !== undefined ? { now: opts.now } : {}),
-      ...(opts.onWarning !== undefined ? { onWarning: opts.onWarning } : {}),
-    });
-  } else if (codexInstallPlan) {
-    codexInstallResult = { ...codexInstallPlan, written: false };
-  }
-
-  // Only write generated files if anything in harness.generated/ actually
-  // changed. When the user passed --target on an otherwise-clean tree,
-  // anyChanged may be false but targetChanged true: we still want to write
-  // the target without re-touching harness.generated/ files (and without
-  // re-stamping .last-apply, which would invalidate the no-changes
-  // shortcut on the very next apply).
-  if (anyChanged) {
-    fs.mkdirSync(generatedDir, { recursive: true });
-    for (const f of expected) {
-      const target = path.join(generatedDir, f.basename);
-      atomicWriteFile(target, f.content);
+  try {
+    if (targetPath && targetContent !== undefined && targetChanged) {
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      // A target holding bytes a hand edit (or any earlier state) left behind
+      // was already copied to `<target>.bak.<timestamp>` above, before any
+      // write, so a hand-maintained hook group or a `--force` run never loses
+      // the file it replaces without a copy. A backup that could not be
+      // written aborted the apply before this point (see target-backup.ts).
+      atomicWriteFile(targetPath, targetContent, { baseline: targetBaseline });
+      targetWritten = true;
+      writtenLiveFiles.push({
+        filePath: targetPath,
+        ...(targetBackupPath !== undefined ? { backupPath: targetBackupPath } : {}),
+      });
     }
-  }
 
-  // Compute lock + memory-dir snapshot BEFORE writing .last-apply so the
-  // record is built once and persisted atomically. A previous version of
-  // this code wrote .last-apply twice (once without memoryDirs, then again
-  // with it), which produced a half-state if the process died between
-  // writes: the next `--memory-detail` diff would have seen every on-disk
-  // .md as "added" against an empty index. Single write closes that gap.
-  const lockBuild = buildLockEntriesWithWarnings(manifest, {
-    ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),
-    ...(opts.project !== undefined ? { projectName: opts.project } : {}),
-  });
-  const lockEntries = lockBuild.entries;
-  // Assets the lock could not read are left out of it; name them in the
-  // result's warnings so apply does not drop drift detection silently.
-  warnings.push(...lockBuild.warnings);
+    if (codexInstallPlan && codexInstallPlan.changed) {
+      codexInstallResult = writeCodexConfigInstall(codexInstallPlan, {
+        ...(opts.now !== undefined ? { now: opts.now } : {}),
+        ...(opts.onWarning !== undefined ? { onWarning: opts.onWarning } : {}),
+      });
+      if (codexInstallResult.written) {
+        // Named as the operator spelled it, the way its backup is named.
+        writtenLiveFiles.push({
+          filePath: codexInstallResult.linkPath ?? codexInstallResult.configPath,
+          ...(codexInstallResult.backupPath !== undefined
+            ? { backupPath: codexInstallResult.backupPath }
+            : {}),
+        });
+      }
+    } else if (codexInstallPlan) {
+      codexInstallResult = { ...codexInstallPlan, written: false };
+    }
 
-  const lockEntriesWithTarget = appendTargetEntry(
-    lockEntries,
-    targetPath,
-    targetContent,
-    previousLock,
-  );
+    // Only write generated files if anything in harness.generated/ actually
+    // changed. When the user passed --target on an otherwise-clean tree,
+    // anyChanged may be false but targetChanged true: we still want to write
+    // the target without re-touching harness.generated/ files (and without
+    // re-stamping .last-apply, which would invalidate the no-changes
+    // shortcut on the very next apply).
+    if (anyChanged) {
+      fs.mkdirSync(generatedDir, { recursive: true });
+      for (const f of expected) {
+        const target = path.join(generatedDir, f.basename);
+        // What the file held before this write, so a failure further down can
+        // put it back (`undoGeneratedWrites`): a generated file whose content
+        // is not what `.last-apply` records reads as an operator's hand-edit
+        // to the next apply, which would refuse instead of finishing the job.
+        const prev = { wasThere: fs.existsSync(target), previous: readRawBytes(target) };
+        atomicWriteFile(target, f.content);
+        generatedWrites.push({ path: target, ...prev, wrote: readRawBytes(target) });
+      }
+    }
 
-  if (anyChanged || recoveredMissingLastApply || runtimeRecordStale) {
-    const memoryDirSnapshots = collectMemoryDirSnapshots(lockEntries);
-    writeLastApply(
-      generatedDir,
-      buildMergedLastApplyRecord(expected, lastApply, manifest, memoryDirSnapshots, runtime),
+    // Compute lock + memory-dir snapshot BEFORE writing .last-apply so the
+    // record is built once and persisted atomically. A previous version of
+    // this code wrote .last-apply twice (once without memoryDirs, then again
+    // with it), which produced a half-state if the process died between
+    // writes: the next `--memory-detail` diff would have seen every on-disk
+    // .md as "added" against an empty index. Single write closes that gap.
+    const lockBuild = buildLockEntriesWithWarnings(manifest, {
+      ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),
+      ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+    });
+    const lockEntries = lockBuild.entries;
+    // Assets the lock could not read are left out of it; name them in the
+    // result's warnings so apply does not drop drift detection silently.
+    warnings.push(...lockBuild.warnings);
+
+    const lockEntriesWithTarget = appendTargetEntry(
+      lockEntries,
+      targetPath,
+      targetContent,
+      previousLock,
     );
+
+    if (anyChanged || recoveredMissingLastApply || runtimeRecordStale) {
+      const memoryDirSnapshots = collectMemoryDirSnapshots(lockEntries);
+      const recordPath = lastApplyPath(generatedDir);
+      const prevRecord = { wasThere: fs.existsSync(recordPath), previous: readRawBytes(recordPath) };
+      writeLastApply(
+        generatedDir,
+        buildMergedLastApplyRecord(expected, lastApply, manifest, memoryDirSnapshots, runtime),
+      );
+      // Part of the undo set like the files it records: a `.last-apply` that
+      // describes rolled-back content would make the next apply refuse on it.
+      generatedWrites.push({ path: recordPath, ...prevRecord, wrote: readRawBytes(recordPath) });
+    }
+    writeLock(lockPath, lockEntriesWithTarget);
+  } catch (err) {
+    undoGeneratedWrites(generatedWrites, (m) => {
+      warnings.push(m);
+      opts.onWarning?.(m);
+    });
+    // `--strict-lock` would refuse the retry only over a live file the
+    // previous lock records.
+    const strictRetryRefused =
+      opts.strictLock === true &&
+      (previousLock ?? []).some((e) => writtenLiveFiles.some((w) => w.filePath === e.path));
+    throw lateApplyFailure(writtenLiveFiles, err, strictRetryRefused);
   }
-  writeLock(lockPath, lockEntriesWithTarget);
 
   const result: ApplyResult = {
     manifestPath,
@@ -1405,6 +1519,101 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
     if (targetBackupPath !== undefined) result.targetBackupPath = targetBackupPath;
   }
   return result;
+}
+
+/** A live file (the `--target` settings file, the Codex config) this apply
+ * wrote. `backupPath` is where the bytes it replaced are; absent when the
+ * write created the file, so there was nothing to back up. */
+interface LiveFileWrite {
+  filePath: string;
+  backupPath?: string;
+}
+
+/**
+ * Puts the `harness.generated/` files a failed write phase wrote back to the
+ * bytes they held, and removes the ones it created (`.last-apply` included,
+ * which is the record of exactly those bytes). A file is touched only when
+ * its current bytes were read and equal the bytes this run wrote: one that
+ * someone else changed or removed since, that cannot be read, or whose
+ * written bytes could not be read back is left as it is and named in a
+ * warning (a file this run created and that is gone needs none). Leaving the new content behind would make the
+ * next apply read a harness-written file as an operator's hand-edit and
+ * refuse on it instead of finishing the job it started. The live file is not
+ * touched: the operator is told about it, and the bytes it replaced are in
+ * the backup that message names.
+ *
+ * Best effort, like the retention prunes: a file this cannot put back is a
+ * warning naming it (the next apply refuses on it and names
+ * `--overwrite-drift`); the failure that brought us here is what the caller
+ * throws.
+ */
+function undoGeneratedWrites(
+  writes: readonly {
+    path: string;
+    wasThere: boolean;
+    previous: Buffer | null;
+    wrote: Buffer | null;
+  }[],
+  warn: (message: string) => void,
+): void {
+  for (const w of writes) {
+    const refused = "the next apply will refuse on it until --overwrite-drift";
+    try {
+      const current = readFileState(w.path);
+      const holdsWrittenBytes =
+        typeof current !== "string" && w.wrote !== null && current.equals(w.wrote);
+      if (w.previous !== null) {
+        if (holdsWrittenBytes) atomicWriteFile(w.path, w.previous);
+        else {
+          warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back: it no longer holds what harness apply wrote, so ${refused}`);
+        }
+      } else if (w.wasThere) warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back: harness apply did not read its previous content, so ${refused}`);
+      else if (holdsWrittenBytes) fs.rmSync(w.path, { force: true });
+      else if (current !== "absent") warn(`cannot remove ${escapeControlCharsForDisplay(w.path)}: it no longer holds what harness apply wrote, so ${refused}`);
+    } catch (err) {
+      const why = escapeControlCharsPerLineForDisplay(err instanceof Error ? err.message : String(err));
+      warn(`cannot put ${escapeControlCharsForDisplay(w.path)} back (${why}); ${refused}`);
+    }
+  }
+}
+
+/**
+ * The failure of an apply step that ran after a live file was written (the
+ * other live write, a `harness.generated/` file, `.last-apply`,
+ * `harness.lock`). The live file is changed and nothing records the run, so
+ * the message names every live file it wrote and where its previous bytes are
+ * (or that the file is new), the cause, and says to run the same command
+ * again with the same options: a bare `harness apply` would reuse neither the
+ * omitted `--target` nor `--runtime`/`--install`/`--overwrite-drift`, and
+ * with the cause removed that same command writes what is missing and ends
+ * in the same files as an undisturbed one. With `strictRetryRefused` (a run
+ * started with `--strict-lock` that rewrote a live file `harness.lock` still
+ * records as it was) the operator is told to drop the flag for the retry,
+ * which would otherwise refuse on that drift. A failure that left no live file written has nothing
+ * to add, so the cause is returned as it is.
+ */
+function lateApplyFailure(
+  written: readonly LiveFileWrite[],
+  cause: unknown,
+  strictRetryRefused: boolean,
+): unknown {
+  if (written.length === 0) return cause;
+  const named = written
+    .map((w) =>
+      w.backupPath === undefined
+        ? `${escapeControlCharsForDisplay(w.filePath)} (new file, there was nothing to back up)`
+        : `${escapeControlCharsForDisplay(w.filePath)} (previous content backed up to ${escapeControlCharsForDisplay(w.backupPath)})`,
+    )
+    .join("; ");
+  const causeText = escapeControlCharsPerLineForDisplay(cause instanceof Error ? cause.message : String(cause));
+  const retry = strictRetryRefused
+    ? "run the same command again with the same options, but without --strict-lock: harness.lock still records the live file named as it was before this run, and --strict-lock would refuse the retry on that drift"
+    : "run the same command again with the same options";
+  return new HarnessExitError(
+    `harness apply failed after a live write: ${named}. Cause: ${causeText}. ` +
+      `The live files named are already changed: fix the cause and ${retry}.`,
+    EX_FAIL,
+  );
 }
 
 function appendTargetEntry(
