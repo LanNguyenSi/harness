@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A `SIGINT`, `SIGQUIT`, `SIGTERM` or `SIGHUP` that arrived while the last probe child was being released was lost: a library host without its own listener ran on instead of ending by the signal. The listeners now stay for two event-loop turns after the last child; a much shorter window before their removal remains (`docs/CLI.md`, `dd617f05`).
+
 ## [2.9.0] - 2026-12-30
 
 ### Added

@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2027-01-02T07:13:21Z, `docs/CLI.md` describes how long the signal listeners of a probe child stay and what a library host's own listener changes: no claim of this doc rests on probe signals. Re-stamped: codex-adapter-parity-gaps.md.
+
 - 2026-12-30T07:57:12Z, The doctor row of docs/CLI.md names both pack hooks: no claim of the doc rests on that wording. Re-stamped: codex-adapter-parity-gaps.md.
 
 - 2026-12-30T07:39:18Z, merge-guard is a second builtin pack (opt-in): the docs name both pack hooks, their shared block contract, the matchers per runtime and how the operator switches the new gate off, and the claims on the ledger were re-read against both hooks. Re-stamped: codex-adapter-parity-gaps.md, evidence-ledger-trust-boundary.md, gate-kill-switch.md.

@@ -908,6 +908,7 @@ process.exit(1);
     await second;
     expect(count()).toEqual(before);
     await call(["definitely-not-a-real-binary"]);
+    expect(count()).toEqual(before);
     await call(["\0"]);
     expect(count()).toEqual(before);
   });
