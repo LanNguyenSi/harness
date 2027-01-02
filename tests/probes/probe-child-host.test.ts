@@ -122,39 +122,104 @@ describe.skipIf(process.platform === "win32")("probe children of a signalled har
     await until(() => !alive(pid), "the probe child to be gone");
   }, 40_000);
 
-  function libraryHost(dir: string, command: string[]): string {
+  /**
+   * A host that probes `command` through the built library. `atRelease` makes
+   * it act while harness releases a probe child. The hook sees a release as a
+   * child being taken out of a Set, so it depends on `live` in
+   * `src/probes/probe-child.ts` being a Set.
+   * - "signal": signals the host itself at the first release.
+   * - "next": starts a second probe of `next` at the first release.
+   * - "overlap": starts it two immediates after the first release, and signals
+   *   the host at the second release, before the first one has finished.
+   * - "then-start": signals the host at the first release and then starts the
+   *   probe of `next`.
+   */
+  function libraryHost(dir: string, command: string[], next?: string[]): string {
     const file = path.join(dir, "host.mjs");
     fs.writeFileSync(
       file,
       `const { RealMcpProbe } = await import(${JSON.stringify(PROBE_URL)});
+const { ChildProcess } = await import("node:child_process");
+const { stat } = await import("node:fs");
+const [own, atRelease, signal] = process.argv.slice(2);
 let seen = 0;
-const own = process.argv[2];
-if (own === "on") process.on("SIGINT", () => { seen += 1; });
-if (own === "once") process.once("SIGINT", () => { seen += 1; });
-const result = await new RealMcpProbe().call({
-  name: "s", command: ${JSON.stringify(command)}, enabled: true,
-  health: { verb: "ping", timeout_ms: 30000 },
+if (own === "on") process.on(signal, () => { seen += 1; });
+if (own === "once") process.once(signal, () => { seen += 1; });
+const probe = (command) => new RealMcpProbe().call({
+  name: "s", command, enabled: true, health: { verb: "ping", timeout_ms: 30000 },
 });
+let second;
+const startSecond = () => { second = probe(${JSON.stringify(next ?? null)}); };
+const remove = Set.prototype.delete;
+let releases = 0;
+Set.prototype.delete = function (value) {
+  const removed = remove.call(this, value);
+  if (atRelease && value instanceof ChildProcess) {
+    releases += 1;
+    const kill = () => process.kill(process.pid, signal);
+    if (releases === 1) {
+      if (atRelease === "signal" || atRelease === "then-start") kill();
+      if (atRelease === "next" || atRelease === "then-start") queueMicrotask(startSecond);
+      if (atRelease === "overlap") setImmediate(() => setImmediate(startSecond));
+    } else if (releases === 2 && atRelease === "overlap") kill();
+  }
+  return removed;
+};
+// Called from an I/O callback: a command that cannot be started is then
+// released before the event loop has polled again.
+const result = await new Promise((resolve) => stat(".", () => resolve(probe(${JSON.stringify(command)}))));
+await second;
 process.stdout.write(JSON.stringify({ seen, kind: result.outcome.kind }));
 `,
     );
     return file;
   }
 
+  const ERROR_SEEN = '{"seen":1,"kind":"error"}';
+
+  // The SIGQUIT row ends its host by SIGQUIT, which can leave a crash report of
+  // `node` on macOS.
   it.each([
-    { own: "none", ends: { code: null, signal: "SIGINT" }, out: "" },
-    { own: "on", ends: { code: 0, signal: null }, out: '{"seen":1,"kind":"error"}' },
-    { own: "once", ends: { code: 0, signal: null }, out: '{"seen":1,"kind":"error"}' },
-  ])("a library host with its own SIGINT listener ($own) keeps its say", async (c) => {
+    { signal: "SIGINT" as const, own: "none", ends: { code: null, signal: "SIGINT" }, out: "" },
+    { signal: "SIGQUIT" as const, own: "none", ends: { code: null, signal: "SIGQUIT" }, out: "" },
+    { signal: "SIGHUP" as const, own: "none", ends: { code: null, signal: "SIGHUP" }, out: "" },
+    { signal: "SIGINT" as const, own: "on", ends: { code: 0, signal: null }, out: ERROR_SEEN },
+    { signal: "SIGINT" as const, own: "once", ends: { code: 0, signal: null }, out: ERROR_SEEN },
+  ])("a library host keeps its say over $signal (own listener: $own)", async (c) => {
     const dir = tmpDir();
     const { command, pidFile } = stubbornScript(dir);
-    const host = start([libraryHost(dir, command), c.own], dir);
+    const host = start([libraryHost(dir, command), c.own, "", c.signal], dir);
     await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8") !== "", "the child");
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
-    host.child.kill("SIGINT");
+    host.child.kill(c.signal);
     expect(await host.ended, host.stderr()).toEqual(c.ends);
     expect(host.stdout()).toBe(c.out);
     await until(() => !alive(pid), "the server to be gone");
+  }, 40_000);
+
+  const unstartable = ["/nonexistent/harness-probe"];
+  it.each([
+    { release: "of a child that ran", at: "signal", command: [process.execPath, "-e", "process.exit(1)"] },
+    { release: "of a child that could not be started", at: "signal", command: unstartable },
+    { release: "of the later of two children", at: "overlap", command: unstartable, next: unstartable },
+    { release: "before a start that throws", at: "then-start", command: unstartable, next: ["\0"] },
+  ])("a signal in the release $release ends a library host", async (c) => {
+    const dir = tmpDir();
+    const host = start([libraryHost(dir, c.command, c.next), "none", c.at, "SIGTERM"], dir);
+    expect(await host.ended, host.stderr()).toEqual({ code: null, signal: "SIGTERM" });
+    expect(host.stdout()).toBe("");
+  }, 30_000);
+
+  it("keeps listening for a child that starts while the last one is released", async () => {
+    const dir = tmpDir();
+    const { command, pidFile } = stubbornScript(dir);
+    const first = [process.execPath, "-e", "process.exit(1)"];
+    const host = start([libraryHost(dir, first, command), "none", "next", "SIGTERM"], dir);
+    await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8") !== "", "the child");
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    host.child.kill("SIGTERM");
+    expect(await host.ended, host.stderr()).toEqual({ code: null, signal: "SIGTERM" });
+    await until(() => !alive(pid), "the second server to be gone");
   }, 40_000);
 
   it("can end although a grandchild in its own session still holds the pipes", async () => {
@@ -169,7 +234,7 @@ require("fs").writeFileSync(${JSON.stringify(grand)}, String(g.pid));
 process.exit(1);
 `,
     );
-    const host = start([libraryHost(dir, [process.execPath, launcher]), "none"], dir);
+    const host = start([libraryHost(dir, [process.execPath, launcher]), "none", "", "SIGINT"], dir);
     expect(await host.ended, host.stderr()).toEqual({ code: 0, signal: null });
     expect(alive(Number(fs.readFileSync(grand, "utf8")))).toBe(true);
   }, 30_000);

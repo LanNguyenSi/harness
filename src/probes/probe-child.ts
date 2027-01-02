@@ -11,9 +11,11 @@
 //
 // A detached child does not get the terminal's Ctrl-C, so while a child lives
 // SIGINT, SIGQUIT, SIGTERM and SIGHUP are forwarded as a SIGKILL of the live groups.
+// The listeners stay for two event-loop turns after the last child is released.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { finished } from "node:stream/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 /** How long a server has to exit after SIGTERM before its group gets SIGKILL. */
 const TERM_GRACE_MS = 2000;
@@ -76,6 +78,8 @@ export async function within<T>(ms: number, done: Promise<T>): Promise<T | undef
 }
 
 const live = new Set<ChildProcess>();
+/** Releases that have not yet waited out their two event-loop turns. */
+let pendingReleases = 0;
 const END_SIGNALS = ["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"] as const;
 
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -113,9 +117,24 @@ function unlisten(): void {
   for (const signal of END_SIGNALS) process.off(signal, onEndSignal);
 }
 
-function release(child: ChildProcess): void {
+/** Remove the listeners, unless a child is live or a release is pending. */
+function unlistenWhenIdle(): void {
+  if (live.size === 0 && pendingReleases === 0) unlisten();
+}
+
+async function release(child: ChildProcess): Promise<void> {
   live.delete(child);
-  if (live.size === 0) unlisten();
+  // A signal that has arrived is handed out in the event loop's next poll, and
+  // removing the last listener before that drops it: the process lives on. Two
+  // turns, because after one the loop may not have polled yet (a release in a
+  // poll callback). A signal that arrives between that poll and the removal is
+  // still dropped. Each release waits its own two turns: an earlier one must
+  // not remove the listeners right after a later child was released.
+  pendingReleases += 1;
+  await nextTurn();
+  await nextTurn();
+  pendingReleases -= 1;
+  unlistenWhenIdle();
 }
 
 /** Start a probe child. Throws when `spawn` itself throws. */
@@ -132,7 +151,7 @@ export function startProbeChild(spec: ProbeChildSpec): ProbeChild {
       detached: process.platform !== "win32",
     });
   } catch (err) {
-    if (live.size === 0) unlisten();
+    unlistenWhenIdle();
     throw err;
   }
   live.add(child);
@@ -202,7 +221,7 @@ export function startProbeChild(spec: ProbeChildSpec): ProbeChild {
     }
     child.stdout?.destroy();
     child.stderr?.destroy();
-    release(child);
+    await release(child);
   }
 
   let ending: Promise<void> | undefined;
