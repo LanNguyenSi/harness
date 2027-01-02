@@ -681,10 +681,48 @@ describe("gateDisable: another run writes between this run's read and its write"
       fs.writeFileSync(settingsPath, "{}\n");
     });
 
-    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/settings\.json changed since/);
+    // The refusal itself, not a report of a rollback that failed.
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(
+      expect.objectContaining({
+        message: `${settingsPath} changed since harness read it; nothing was written to it, run the command again`,
+      }),
+    );
 
     expect(fs.readFileSync(snapFile, "utf8")).toBe("another run's snapshot\n");
     expect(fs.readFileSync(settingsPath, "utf8")).toBe("{}\n");
+  });
+
+  it("a refused snapshot write leaves the spent snapshot it had retired live", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [spent] = liveSnapshotNames(settingsPath);
+    fs.writeFileSync(settingsPath, original);
+    during("snapshot", () => {
+      fs.writeFileSync(path.join(tmp, (spent ?? "").replace("00-00-01", "00-00-02")), "another run's snapshot\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+
+    expect(liveSnapshotNames(settingsPath)).toContain(spent);
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  // The live snapshot sits beside a link, so both runs copy the merge to the
+  // same new name beside the file it leads to.
+  it.skipIf(process.platform === "win32")("two disables relocating one snapshot: the second refuses and keeps the first's copy", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const dot = path.join(tmp, "dot");
+    fs.mkdirSync(dot);
+    fs.renameSync(settingsPath, path.join(dot, "settings.json"));
+    fs.symlinkSync(path.join(dot, "settings.json"), settingsPath);
+    during("snapshot", () => void gateDisable({ settingsPath, matcher: "Bash", now: T2 }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Write|Edit", now: T3 })).toThrow(/changed since harness read it/);
+
+    expect(matchers()).toEqual(["Write|Edit"]);
+    expect(gateEnable({ settingsPath }).mode).toBe("restored");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
   });
 
   it("`harness gate disable` exits 1 with that one message", async () => {

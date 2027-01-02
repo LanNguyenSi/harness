@@ -423,13 +423,9 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   const freshSnapshot = !relocated && priorSnapshot === undefined;
   const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
   try {
-    // The joined snapshot must still be the one read; a fresh one must not be
-    // there yet (another disable of the same millisecond takes the same name).
-    atomicWriteFile(
-      snapPath,
-      snapshotBody,
-      relocated ? {} : { baseline: liveBaseline(snapPath, priorSnapshot ?? "absent") },
-    );
+    // The joined snapshot must still be the one read; a new one (fresh, or the
+    // relocated copy) must not be there yet: a parallel disable takes the same name.
+    atomicWriteFile(snapPath, snapshotBody, { baseline: liveBaseline(snapPath, priorSnapshot ?? "absent") });
   } catch (err) {
     if (err instanceof LiveFileChangedError) unretire();
     throw (

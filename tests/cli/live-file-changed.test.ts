@@ -321,6 +321,18 @@ describe("a live file that changed since it was read is not overwritten", () => 
     expect(Object.keys(tree()).filter((k) => k.endsWith(".tmp"))).toEqual([]);
   });
 
+  it("codex install keeps its config backup when the write fails for another reason", async () => {
+    writeManifest();
+    fs.writeFileSync(config, 'model = "gpt-5.5"\n');
+    fault.onWrite = (p) => {
+      if (p === config) throw new Error("the write failed");
+    };
+    await refusalOf(() =>
+      apply({ homeDir: home, runtime: "codex", installCodex: true, codexConfigPath: config, now: at(1) }),
+    );
+    expect(fs.readdirSync(tmp).filter((n) => n.startsWith("config.toml.harness-backup-"))).toHaveLength(1);
+  });
+
   it("uninstall names the manifest copy it had already taken", async () => {
     writeManifest();
     fs.writeFileSync(settings, HOOKS);

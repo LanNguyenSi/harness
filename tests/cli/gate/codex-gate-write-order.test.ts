@@ -231,9 +231,28 @@ describe("codex gate disable: another run writes between this run's read and its
       fs.writeFileSync(configPath, "other\n");
     });
 
-    expect(() => disable("Bash", 2)).toThrow(/config\.toml changed since/);
+    // The refusal itself, not a report of a rollback that failed.
+    expect(() => disable("Bash", 2)).toThrow(
+      expect.objectContaining({
+        message: `${configPath} changed since harness read it; nothing was written to it, run the command again`,
+      }),
+    );
 
     expect(fs.readFileSync(first.snapshotPath, "utf8")).toBe("another run's snapshot\n");
     expect(fs.readFileSync(configPath, "utf8")).toBe("other\n");
+  });
+
+  it("a refused snapshot write leaves the spent snapshot it had retired live", () => {
+    const installed = fs.readFileSync(configPath, "utf8");
+    const spent = disable("apply_patch", 1).snapshotPath;
+    fs.writeFileSync(configPath, installed);
+    during(isSnapshot, () => {
+      fs.writeFileSync(spent.replace("T01-", "T02-"), "another run's snapshot\n");
+    });
+
+    expect(() => disable("Bash", 2)).toThrow(/changed since harness read it/);
+
+    expect(listCodexSnapshots(tmp)).toContain(spent);
+    expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
   });
 });
