@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codexGateDisable } from "../../src/cli/gate/codex-disable.js";
 import {
   runInteractive as runInteractiveReal,
@@ -11,6 +11,20 @@ import {
 import { HermeticSpawnViolationError } from "../../src/runtime/hermetic-spawn-guard.js";
 import { PROFILE_DEPENDENCIES } from "../../src/cli/init/dependencies.js";
 import { STUB_NPM_BIN_EXEC_WARN } from "../_helpers/npm-bin-exec.js";
+
+// Every atomic write is reported to `writeHook.before` first, so a test can
+// change a live file right before the wizard writes it.
+const writeHook = vi.hoisted(() => ({ before: null as null | ((filePath: string) => void) }));
+vi.mock("../../src/io/atomic-write.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/io/atomic-write.js")>();
+  return {
+    ...actual,
+    atomicWriteFile: (filePath: string, content: string, ...rest: unknown[]) => {
+      writeHook.before?.(filePath);
+      return (actual.atomicWriteFile as (...a: unknown[]) => void)(filePath, content, ...rest);
+    },
+  };
+});
 
 // Stub for `npm prefix -g` (task npm-prefix-g-hermeticity-guard/T-004).
 // Every call in this file goes through the `runInteractive` wrapper below
@@ -209,6 +223,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  writeHook.before = null;
   fs.rmSync(tmpHome, { recursive: true, force: true });
   fs.rmSync(fakeDepsPath, { recursive: true, force: true });
   if (savedHarnessHome === undefined) delete process.env.HARNESS_HOME;
@@ -2712,5 +2727,52 @@ describe("interactive wizard: Codex install hints name the config, shell-quoted"
     const hint = `${INSTALL} --codex-config '${config}'`;
     expect(result.applies?.[0]?.recoveryHint).toBe(hint);
     expect(cap.stderr()).toContain(`To retry manually:\n  ${hint}\n`);
+  });
+});
+
+describe("interactive wizard: a runtime file that changed while the wizard held it", () => {
+  // `write` counts the writes of the file: the wire-now merge is the first of
+  // settings.json, the dead mcpServers cleanup the second.
+  it.each([
+    ["the wire-now settings.json merge", "claude-code", "solo", ".claude/settings.json", 1, "nothing was written to it"],
+    // The wizard's own merge has written the file by then.
+    ["the dead mcpServers cleanup", "claude-code", "team", ".claude/settings.json", 2, "the mcpServers cleanup wrote nothing to it"],
+    ["the codex config install", "codex", "solo", ".codex/config.toml", 1, "nothing was written to it"],
+  ] as const)("%s refuses and ends the wizard with that one message", async (_name, runtime, profile, relative, write, left) => {
+    fs.mkdirSync(path.join(tmpHome, ".claude"));
+    fs.mkdirSync(path.join(tmpHome, ".codex"));
+    fs.writeFileSync(
+      path.join(tmpHome, ".claude", "settings.json"),
+      `${JSON.stringify({ mcpServers: { "agent-tasks": { command: "old-agent-tasks" } } }, null, 2)}\n`,
+    );
+    const live = path.join(tmpHome, relative);
+    const other = "{}\n# written by another process\n";
+    let writes = 0;
+    writeHook.before = (p) => {
+      if (p === live && ++writes === write) fs.writeFileSync(p, other);
+    };
+    const cap = captureStreams();
+
+    const run = runInteractive({
+      homeDir: tmpHome,
+      dependencyPathEnv: fakeDepsPath,
+      mcpExec: fakeClaudeCli(path.join(tmpHome, ".claude.json")).exec,
+      authProbeSpawn: async () => ({ code: 0, stderr: "ok (store: keychain)\n" }),
+      prompts: mockPrompts({
+        select: [profile],
+        confirm: profile === "team" ? [true, true] : [true],
+        checkbox: [[runtime]],
+        input: ["~/.claude/projects/{project}/memory"],
+      }),
+      stdout: cap.out,
+      stderr: cap.err,
+    });
+
+    await expect(run).rejects.toMatchObject({
+      exitCode: 1,
+      message: `${live} changed since harness read it; ${left}, run the command again`,
+    });
+    expect(fs.readFileSync(live, "utf8")).toBe(other);
+    expect(cap.stderr()).not.toMatch(/Failed to (wire|generate)/);
   });
 });

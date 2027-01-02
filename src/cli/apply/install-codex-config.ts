@@ -2,9 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseTomlDocument, TomlError } from "smol-toml";
-import { atomicWriteFile } from "../../io/atomic-write.js";
+import { atomicWriteFile, removeOwnFile, type FileState, type WrittenFile } from "../../io/atomic-write.js";
 import { asPlainHarnessCommand } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
+import { liveBaseline, LiveFileChangedError, newFile } from "./live-file.js";
 // Import cycle: codex-snapshot.ts imports this module too. It is safe because
 // neither module touches the other's bindings at top level; they are used only
 // inside function bodies. Keep it that way (no top-level use of these three).
@@ -132,6 +133,8 @@ export interface CodexConfigInstallPlan {
   namedConfigPath?: string;
   generatedPath: string;
   currentContent: string;
+  /** What the plan read at `configPath`: the write goes ahead only while the file still is that. */
+  readState: FileState;
   nextContent: string;
   changed: boolean;
   /**
@@ -2163,9 +2166,11 @@ function planCodexConfigInstallUnnamed(
   const linkPath = configPath !== requestedPath ? requestedPath : undefined;
   const viaLink = linkPath !== undefined ? ` (via symlink ${linkPath})` : "";
   let currentContent = "";
+  let readState: FileState = "absent";
   let configExisted = true;
   try {
-    currentContent = fs.readFileSync(configPath, "utf8");
+    readState = fs.readFileSync(configPath);
+    currentContent = readState.toString("utf8");
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     if (e.code !== "ENOENT") throw err;
@@ -2248,6 +2253,7 @@ function planCodexConfigInstallUnnamed(
     ...(opts.configPath !== undefined ? { namedConfigPath: requestedPath } : {}),
     generatedPath: opts.generatedPath,
     currentContent,
+    readState,
     nextContent,
     changed: currentContent !== nextContent,
     configExisted,
@@ -2429,8 +2435,9 @@ export function writeCodexConfigInstall(
   // 461ec064): a fresh install has nothing to protect, and writing a
   // 0-byte backup for it misreported a write that never happened.
   let result: CodexConfigInstallResult;
+  const write = { mode, baseline: liveBaseline(plan.configPath, plan.readState) };
   if (!plan.configExisted) {
-    atomicWriteFile(plan.configPath, plan.nextContent, { mode });
+    atomicWriteFile(plan.configPath, plan.nextContent, write);
     result = { ...plan, written: true };
   } else {
     // A symlinked config's backup sits beside the link (task 1637fbc8), not
@@ -2441,8 +2448,21 @@ export function writeCodexConfigInstall(
     // write of the target itself (temp file plus rename) must.
     const backupBase = plan.linkPath ?? plan.configPath;
     const backupPath = `${backupBase}.harness-backup-${timestampForBackup(opts.now ?? new Date())}`;
-    atomicWriteFile(backupPath, plan.currentContent, { mode });
-    atomicWriteFile(plan.configPath, plan.nextContent, { mode });
+    // Only a backup whose name was free is this call's to remove again.
+    let ownBackup: WrittenFile | undefined;
+    try {
+      ownBackup = atomicWriteFile(backupPath, plan.currentContent, { mode, ...newFile(backupPath) });
+    } catch (err) {
+      if (!(err instanceof LiveFileChangedError)) throw err;
+      atomicWriteFile(backupPath, plan.currentContent, { mode });
+    }
+    try {
+      atomicWriteFile(plan.configPath, plan.nextContent, write);
+    } catch (err) {
+      // A backup file dates the gate's snapshots, and this install rewrote nothing.
+      if (err instanceof LiveFileChangedError && ownBackup !== undefined) removeOwnFile(ownBackup);
+      throw err;
+    }
     result = { ...plan, backupPath, written: true };
   }
   const superseded: string[] = [];

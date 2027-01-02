@@ -11,6 +11,25 @@ import {
   withDocument,
 } from "../../src/io/atomic-write.js";
 
+// `during.fsync` runs while the temp file is being written; `links.off` is a
+// file system without hard links.
+const during = vi.hoisted(() => ({ fsync: null as null | (() => void) }));
+const links = vi.hoisted(() => ({ off: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    fsyncSync: (fd: number) => {
+      during.fsync?.();
+      actual.fsyncSync(fd);
+    },
+    linkSync: (from: string, to: string) => {
+      if (links.off) throw Object.assign(new Error("no hard links"), { code: "ENOTSUP" });
+      actual.linkSync(from, to);
+    },
+  };
+});
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BUILT_HELPER = path.join(REPO_ROOT, "dist", "io", "atomic-write.js");
 
@@ -21,6 +40,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  during.fsync = null;
+  links.off = false;
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -243,5 +264,45 @@ describe("withDocument — comment preservation", () => {
     expect(out).toContain("# github cli");
     expect(out).toContain("# trailing");
     expect(out).toContain("git-batch");
+  });
+});
+
+describe("atomicWriteFile: a file that changed or appeared meanwhile", () => {
+  it("is compared after the temp file is written, directly before the rename", () => {
+    const target = path.join(tmpDir, "settings.json");
+    fs.writeFileSync(target, "read\n");
+    during.fsync = () => fs.writeFileSync(target, "changed\n");
+
+    expect(() =>
+      atomicWriteFile(target, "new\n", { baseline: { state: Buffer.from("read\n"), changed: () => new Error("changed") } }),
+    ).toThrow("changed");
+
+    expect(fs.readFileSync(target, "utf8")).toBe("changed\n");
+    expect(fs.readdirSync(tmpDir)).toEqual(["settings.json"]);
+  });
+
+  it.each([
+    ["a free name", "none", false, "written"],
+    ["a taken name", "file", false, "refused"],
+    ["a dangling link at the name", "link", false, "refused"],
+    ["a free name without hard links", "none", true, "written"],
+    ["a taken name without hard links", "file", true, "refused"],
+  ] as const)("an exclusive write to %s", (_name, there, noLinks, outcome) => {
+    if (there === "link" && process.platform === "win32") return;
+    const target = path.join(tmpDir, "record.json");
+    if (there === "file") fs.writeFileSync(target, "theirs\n");
+    if (there === "link") fs.symlinkSync(path.join(tmpDir, "nowhere"), target);
+    links.off = noLinks;
+    const write = (): unknown => atomicWriteFile(target, "mine\n", { exclusive: () => new Error("taken") });
+
+    if (outcome === "written") {
+      write();
+      expect(fs.readFileSync(target, "utf8")).toBe("mine\n");
+    } else {
+      expect(write).toThrow("taken");
+      if (there === "file") expect(fs.readFileSync(target, "utf8")).toBe("theirs\n");
+      else expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
+    }
+    expect(fs.readdirSync(tmpDir)).toEqual(["record.json"]);
   });
 });

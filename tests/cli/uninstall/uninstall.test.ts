@@ -1356,6 +1356,13 @@ describe("uninstall — the copy is named in the output", () => {
     expect(findCopy()).toBeUndefined();
   });
 
+  it("the dry run promises no copy of a manifest that is not a regular file", async () => {
+    fs.mkdirSync(path.join(homeDir, "harness.yaml"));
+    const out = await runCli(["uninstall", "--home", homeDir, "--settings", settingsPath]);
+    expect(out).toContain("(not a regular file: --apply refuses to copy or remove it)");
+    expect(out).not.toContain("--apply first copies it");
+  });
+
   it("--apply names the copy path and leaves it on disk", async () => {
     const manifest = path.join(homeDir, "harness.yaml");
     fs.writeFileSync(manifest, "version: 1\n");

@@ -16,6 +16,7 @@ import {
   readCodexManagedHookUnits,
 } from "../apply/install-codex-config.js";
 import { atomicWriteFile } from "../../io/atomic-write.js";
+import { liveBaseline } from "../apply/live-file.js";
 import {
   codexSnapshotExits,
   type CodexRetiredSnapshot,
@@ -102,9 +103,9 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
   );
   const live = own[0];
 
-  let original: string;
+  let bytes: Buffer;
   try {
-    original = fs.readFileSync(configPath, "utf8");
+    bytes = fs.readFileSync(configPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       if (live === undefined) return { mode: "no-snapshots", configPath: requestedPath, stillDisabled: [], skippedForeign };
@@ -114,6 +115,7 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
     }
     throw new GateEnableError(`cannot read ${requestedPath}: ${(err as Error).message}`);
   }
+  const original = bytes.toString("utf8");
   if (live === undefined) {
     return {
       mode: "no-snapshots",
@@ -180,7 +182,7 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
     const mode = existingFileMode(configPath);
     backup = backupPath(requestedPath, opts.now ?? new Date());
     atomicWriteFile(backup, original, { mode });
-    atomicWriteFile(configPath, current, { mode });
+    atomicWriteFile(configPath, current, { mode, baseline: liveBaseline(configPath, bytes) });
   }
 
   // Retired only after the config write: a crash in between leaves a

@@ -399,6 +399,8 @@ export function listCodexSnapshots(dir: string): string[] {
 export interface LoadedCodexSnapshot {
   path: string;
   snapshot: CodexGateSnapshot;
+  /** The bytes `snapshot` was parsed from: a merge writes only while the file still holds them. */
+  bytes: Buffer;
 }
 
 /** A live snapshot beside a config that was taken for another config. */
@@ -458,7 +460,7 @@ export function readLiveCodexSnapshots(
     }
     const recordedName = path.basename(read.snapshot.configPath);
     if (namesSameEntry(dir, recordedName, targetName, { symlinks: true })) {
-      own.push({ path: snapPath, snapshot: read.snapshot });
+      own.push({ path: snapPath, snapshot: read.snapshot, bytes: read.bytes });
     } else {
       const configPath = path.join(dir, recordedName);
       foreign.push({
@@ -487,6 +489,7 @@ function pathExists(p: string): boolean {
 export interface CodexSnapshotReadOk {
   ok: true;
   snapshot: CodexGateSnapshot;
+  bytes: Buffer;
 }
 
 export interface CodexSnapshotReadErr {
@@ -530,9 +533,11 @@ function isDisabledUnit(value: unknown): value is CodexDisabledUnit {
  * `target: "codex"` is refused, so a Claude snapshot renamed into place is
  * never restored into a TOML file. */
 export function readCodexSnapshot(filePath: string, namedPath: string | null = null): CodexSnapshotReadOk | CodexSnapshotReadErr {
+  let bytes: Buffer;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    bytes = fs.readFileSync(filePath);
+    parsed = JSON.parse(bytes.toString("utf8"));
   } catch (err) {
     return { ok: false, reason: `cannot read snapshot ${filePath}: ${(err as Error).message}` };
   }
@@ -597,5 +602,5 @@ export function readCodexSnapshot(filePath: string, namedPath: string | null = n
   if (generation !== undefined && !(typeof generation === "string" && GENERATION_RE.test(generation))) {
     return { ok: false, reason: `snapshot ${filePath} has a "blockGeneration" that is not a block generation marker` };
   }
-  return { ok: true, snapshot: obj as unknown as CodexGateSnapshot };
+  return { ok: true, snapshot: obj as unknown as CodexGateSnapshot, bytes };
 }

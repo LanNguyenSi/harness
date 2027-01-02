@@ -88,6 +88,13 @@ harness uninstall --restore-from <settings-backup>     # restore settings.json
 npm uninstall -g @lannguyensi/harness                  # drop the CLI itself
 ```
 
+Both forms rewrite `settings.json` only while it still holds the bytes the
+run read. When it changed in between, the run exits `1`, leaves
+`settings.json`, the manifest and the rest of the state in place, removes the
+`harness.uninstall.<TS>.json` record it had just written and names the
+manifest copy it took; run it again. A write that lands between that
+comparison and the rename is not seen.
+
 `--restore-from <file>` copies a settings file over `settings.json`.
 Use a `settings.json.pre-harness-<TS>` copy you made before installing,
 or the `settings.json.bak.uninstall.<TS>` file that `--apply` printed, never

@@ -629,3 +629,213 @@ describe("a refused write behind a settings link in another directory: which way
     expect(message).not.toContain("cp ");
   });
 });
+
+// A second `gate disable` that runs to its end inside a write of the first,
+// the way a parallel process would, and other writes that land there.
+describe("gateDisable: another run writes between this run's read and its write", () => {
+  /** Runs `other` once, right before the first write of the given kind. */
+  function during(kind: ReturnType<typeof kindOf>, other: () => void): void {
+    fault.onWrite = (p) => {
+      if (kindOf(p) !== kind) return;
+      fault.onWrite = null;
+      other();
+    };
+  }
+  const snapshotBodies = (): string[] =>
+    liveSnapshotNames(settingsPath).map((n) => fs.readFileSync(path.join(tmp, n), "utf8"));
+
+  it.each([
+    ["before this run's snapshot, at another time", "backup", T2],
+    ["before this run's snapshot, in the same millisecond", "backup", T1],
+    ["after this run's snapshot", "settings", T2],
+  ] as const)("only one of two disables on different hooks succeeds: %s", (_name, kind, otherTime) => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    during(kind, () => void gateDisable({ settingsPath, matcher: "Bash", now: otherTime }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Task", now: T1 })).toThrow(/changed since harness read it/);
+
+    expect(matchers()).toEqual(["Write|Edit", "Task"]);
+    // The one live snapshot is the successful run's.
+    expect(snapshotBodies().map((b) => (JSON.parse(b) as { filter: { matcher: string } }).filter.matcher)).toEqual(["Bash"]);
+    expect(gateEnable({ settingsPath }).mode).toBe("restored");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  it("two disables merging into one snapshot: the second to write it refuses and the first's merge stays", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    during("snapshot", () => void gateDisable({ settingsPath, matcher: "Bash", now: T2 }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Write|Edit", now: T3 })).toThrow(/changed since harness read it/);
+
+    expect(matchers()).toEqual(["Write|Edit"]);
+    expect(gateEnable({ settingsPath }).mode).toBe("restored");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  it("does not roll its merge back over a snapshot another run wrote since", () => {
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const snapFile = path.join(tmp, liveSnapshotNames(settingsPath)[0] ?? "");
+    during("settings", () => {
+      fs.writeFileSync(snapFile, "another run's snapshot\n");
+      fs.writeFileSync(settingsPath, "{}\n");
+    });
+
+    // The refusal itself, not a report of a rollback that failed.
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(
+      expect.objectContaining({
+        message: `${settingsPath} changed since harness read it; nothing was written to it, run the command again`,
+      }),
+    );
+
+    expect(fs.readFileSync(snapFile, "utf8")).toBe("another run's snapshot\n");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe("{}\n");
+  });
+
+  it("a refused snapshot write leaves the spent snapshot it had retired live", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [spent] = liveSnapshotNames(settingsPath);
+    fs.writeFileSync(settingsPath, original);
+    during("snapshot", () => {
+      fs.writeFileSync(path.join(tmp, (spent ?? "").replace("00-00-01", "00-00-02")), "another run's snapshot\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+
+    expect(liveSnapshotNames(settingsPath)).toContain(spent);
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  it("a retired snapshot that is gone by the time of the refusal does not replace the refusal's message", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    fs.writeFileSync(settingsPath, original);
+    during("settings", () => {
+      for (const name of fs.readdirSync(tmp).filter((n) => n.endsWith(".restored.json"))) fs.rmSync(path.join(tmp, name));
+      fs.writeFileSync(settingsPath, "{}\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+  });
+
+  const liveSnapshots = (): string[] => liveSnapshotNames(settingsPath).map((n) => path.join(tmp, n));
+  const refusalAbout = (file: string): unknown =>
+    expect.objectContaining({
+      exitCode: EX_FAIL,
+      message: `${file} changed since harness read it; nothing was written to it, run the command again`,
+    });
+
+  /** settings.json becomes a link into `dot/`; the live snapshot stays beside the link. */
+  function linkSettingsAway(): string {
+    const dot = path.join(tmp, "dot");
+    fs.mkdirSync(dot);
+    fs.renameSync(settingsPath, path.join(dot, "settings.json"));
+    fs.symlinkSync(path.join(dot, "settings.json"), settingsPath);
+    return dot;
+  }
+
+  it.each([
+    ["merging into it", false],
+    ["moving it beside the linked file", true],
+  ] as const)("`gate enable` retiring the joined snapshot while a disable is %s refuses the disable", (_name, relocated) => {
+    if (relocated && process.platform === "win32") return;
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [joined] = liveSnapshots();
+    if (relocated) linkSettingsAway();
+    during("backup", () => void gateEnable({ settingsPath }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(refusalAbout(joined ?? ""));
+
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+    expect(liveSnapshots()).toEqual([]);
+  });
+
+  // Both runs take the same millisecond, so the same snapshot name: the second
+  // retires the first's snapshot as spent and puts its own there.
+  it("a refused disable does not remove the snapshot another run of the same millisecond put at its name", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    during("settings", () => void gateDisable({ settingsPath, matcher: "Bash", now: T1 }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Task", now: T1 })).toThrow(/changed since harness read it/);
+
+    expect(gateEnable({ settingsPath }).mode).toBe("restored");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  it("a refused disable gives a snapshot it had retired its name back, though its own used the same one", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [name] = liveSnapshots();
+    const body = fs.readFileSync(name ?? "", "utf8");
+    fs.writeFileSync(settingsPath, original);
+    during("settings", () => fs.writeFileSync(settingsPath, "{}\n"));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T1 })).toThrow(/changed since harness read it/);
+
+    expect(liveSnapshots()).toEqual([name]);
+    expect(fs.readFileSync(name ?? "", "utf8")).toBe(body);
+  });
+
+  it("a refused disable leaves a snapshot that took the retired one's name meanwhile", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [name] = liveSnapshots();
+    fs.writeFileSync(settingsPath, original);
+    during("settings", () => {
+      fs.writeFileSync(name ?? "", "another run's snapshot\n");
+      fs.writeFileSync(settingsPath, "{}\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+
+    expect(fs.readFileSync(name ?? "", "utf8")).toBe("another run's snapshot\n");
+  });
+
+  it.skipIf(process.platform === "win32")("a refused settings write after a relocated merge removes the copy", () => {
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const beside = liveSnapshots();
+    const dot = linkSettingsAway();
+    during("settings", () => fs.writeFileSync(settingsPath, "{}\n"));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+
+    expect(fs.readdirSync(dot).filter((n) => n.startsWith("harness.gate-disable."))).toEqual([]);
+    expect(liveSnapshots()).toEqual(beside);
+  });
+
+  // The live snapshot sits beside a link, so both runs copy the merge to the
+  // same new name beside the file it leads to.
+  it.skipIf(process.platform === "win32")("two disables relocating one snapshot: the second refuses and keeps the first's copy", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const dot = path.join(tmp, "dot");
+    fs.mkdirSync(dot);
+    fs.renameSync(settingsPath, path.join(dot, "settings.json"));
+    fs.symlinkSync(path.join(dot, "settings.json"), settingsPath);
+    during("snapshot", () => void gateDisable({ settingsPath, matcher: "Bash", now: T2 }));
+
+    expect(() => gateDisable({ settingsPath, matcher: "Write|Edit", now: T3 })).toThrow(/changed since harness read it/);
+
+    expect(matchers()).toEqual(["Write|Edit"]);
+    expect(gateEnable({ settingsPath }).mode).toBe("restored");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+
+  it("`harness gate disable` exits 1 with that one message", async () => {
+    during("settings", () => fs.writeFileSync(settingsPath, "{}\n"));
+    let stdout = "";
+    let stderr = "";
+    const code = await run({
+      argv: ["gate", "disable", "--matcher", "Bash", "--settings", settingsPath],
+      stdout: (s) => (stdout += s),
+      stderr: (s) => (stderr += s),
+    });
+    expect(code).toBe(EX_FAIL);
+    expect(stderr).toBe(
+      `${settingsPath} changed since harness read it; nothing was written to it, run the command again\n`,
+    );
+    expect(stdout).toBe("");
+  });
+});

@@ -2,6 +2,8 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2027-01-02T09:31:38Z, read against the live config comparison of apply, gate, uninstall and init; the statements still hold. Re-stamped: codex-adapter-parity-gaps.md, gate-kill-switch.md.
+
 - 2027-01-02T07:34:03Z, read against the manifest copy of the uninstall command; the statements still hold. Re-stamped: codex-adapter-parity-gaps.md.
 
 - 2027-01-02T07:13:21Z, `docs/CLI.md` describes how long the signal listeners of a probe child stay and what a library host's own listener changes: no claim of this doc rests on probe signals. Re-stamped: codex-adapter-parity-gaps.md.
