@@ -535,52 +535,72 @@ interface LateRun {
   /** Runs the earlier apply of a row about a later apply: it leaves the record
    * and the generated files the failing run replaces, then writes the manifest
    * the failing run reads (one hook more, so that run changes
-   * `harness.generated/`). */
+   * `harness.generated/`). `"lock-only"`: an apply of the same manifest
+   * without `--target`, leaving a lock and a record with no entry for a
+   * target. */
   prepare: () => Promise<void>;
   /** The apply whose write fails. `now` is its clock: a retry of a run that
    * failed at the live write changes the live file itself, so it copies it
    * aside once more and needs a name of its own. */
-  run: (now: Date) => unknown;
+  run: (now: Date, extra?: { strictLock?: boolean; onWarning?: (message: string) => void }) => unknown;
   /** The live file apply writes. */
   live: string;
   /** The generated file of the same apply, for a fault there. */
   generatedFile: string;
+  /** Both generated files, for the rows that tamper with or unread one of them. */
+  generatedSettings: string;
+  generatedMemory: string;
   /** `.last-apply` and `harness.lock`, for a fault there. */
   lastApply: string;
   lock: string;
 }
 
-function lateRun(root: string, writer: "target" | "codex", existed: boolean, later: boolean): LateRun {
+type LateWriter = "target" | "target-nomerge" | "codex" | "codex-symlink";
+
+function lateRun(root: string, writer: LateWriter, existed: boolean, later: boolean | "lock-only"): LateRun {
   const homeDir = path.join(root, ".claude");
   fs.mkdirSync(homeDir, { recursive: true });
   const manifestPath = path.join(homeDir, "harness.yaml");
   fs.writeFileSync(manifestPath, yamlStringify(MANIFEST));
   const generatedDir = path.join(homeDir, "harness.generated");
-  const common = { lastApply: path.join(generatedDir, ".last-apply"), lock: path.join(homeDir, "harness.lock") };
-  const one = writer === "target"
+  const common = {
+    generatedSettings: path.join(generatedDir, "settings.json"),
+    generatedMemory: path.join(generatedDir, "MEMORY.md"),
+    lastApply: path.join(generatedDir, ".last-apply"),
+    lock: path.join(homeDir, "harness.lock"),
+  };
+  const one = writer === "codex" || writer === "codex-symlink"
     ? (() => {
+        const realPath = writer === "codex" ? path.join(root, "config.toml") : path.join(root, "config-real.toml");
+        const configPath = path.join(root, "config.toml");
+        if (existed) fs.writeFileSync(realPath, 'model = "gpt-5.5"\n');
+        if (writer === "codex-symlink") fs.symlinkSync(realPath, configPath);
+        return {
+          live: configPath,
+          generatedFile: path.join(generatedDir, "codex", "config.toml"),
+          call: (now: Date, extra: { strictLock?: boolean; onWarning?: (message: string) => void } = {}): unknown =>
+            apply({ homeDir, runtime: "codex", installCodex: true, codexConfigPath: configPath, now, ...extra }),
+        };
+      })()
+    : (() => {
         const target = path.join(homeDir, "settings.json");
         if (existed) fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
         return {
           live: target,
           generatedFile: path.join(generatedDir, "settings.json"),
-          call: (now: Date): unknown => apply({ homeDir, target, merge: true, now }),
-        };
-      })()
-    : (() => {
-        const configPath = path.join(root, "config.toml");
-        if (existed) fs.writeFileSync(configPath, 'model = "gpt-5.5"\n');
-        return {
-          live: configPath,
-          generatedFile: path.join(generatedDir, "codex", "config.toml"),
-          call: (now: Date): unknown => apply({ homeDir, runtime: "codex", installCodex: true, codexConfigPath: configPath, now }),
+          call: (now: Date, extra: { strictLock?: boolean; onWarning?: (message: string) => void } = {}): unknown =>
+            apply({ homeDir, target, ...(writer === "target" ? { merge: true } : {}), now, ...extra }),
         };
       })();
   return {
     prepare: async () => {
+      if (later === "lock-only") {
+        await apply({ homeDir, now: at(0) });
+        return;
+      }
       if (!later) return;
       fs.writeFileSync(manifestPath, yamlStringify({ ...MANIFEST, hooks: [] }));
-      await one.call(at(0));
+      await one.call(at(0), {});
       fs.writeFileSync(manifestPath, yamlStringify(MANIFEST));
     },
     run: one.call,
@@ -589,6 +609,62 @@ function lateRun(root: string, writer: "target" | "codex", existed: boolean, lat
     ...common,
   };
 }
+
+interface LateRow {
+  name: string;
+  writer: LateWriter;
+  /** Which write of the failing run throws: a live file, a generated file,
+   * `.last-apply`, `harness.lock` - or none, for the row whose generated
+   * file cannot be read while it is rewritten ("unreadable"). */
+  step: "live" | "generated" | "last-apply" | "lock" | "unreadable";
+  existed: boolean;
+  later: boolean | "lock-only";
+  /** The failing run starts with `--strict-lock`. */
+  strict?: boolean;
+  /** Another run rewrites one generated file after this run wrote it and
+   * before the failing step; the rollback must leave those bytes. */
+  tamper?: "existing" | "new";
+}
+
+const LATE_ROWS: LateRow[] = [
+  { name: "harness.generated/ of an apply --target over an existing target", writer: "target", step: "generated", existed: true, later: false },
+  { name: ".last-apply of an apply --target that created its target", writer: "target", step: "last-apply", existed: false, later: false },
+  { name: "harness.lock of an apply --target over an existing target", writer: "target", step: "lock", existed: true, later: false },
+  { name: "harness.generated/ of a Codex install into an existing config", writer: "codex", step: "generated", existed: true, later: false },
+  { name: ".last-apply of a Codex install that created its config", writer: "codex", step: "last-apply", existed: false, later: false },
+  { name: "harness.lock of a Codex install into an existing config", writer: "codex", step: "lock", existed: true, later: false },
+  { name: "harness.generated/ of a later apply --target", writer: "target", step: "generated", existed: true, later: true },
+  { name: ".last-apply of a later apply --target", writer: "target", step: "last-apply", existed: true, later: true },
+  { name: "harness.lock of a later apply --target", writer: "target", step: "lock", existed: true, later: true },
+  { name: "harness.generated/ of a later Codex install", writer: "codex", step: "generated", existed: true, later: true },
+  { name: ".last-apply of a later Codex install", writer: "codex", step: "last-apply", existed: true, later: true },
+  { name: "harness.lock of a later Codex install", writer: "codex", step: "lock", existed: true, later: true },
+  { name: "the live write of an apply --target itself", writer: "target", step: "live", existed: true, later: false },
+  { name: "the live write of a Codex install itself", writer: "codex", step: "live", existed: false, later: false },
+  // The retry of a first `--target` without `--merge` finds the target it
+  // wrote holding exactly the bytes it would write again: in sync, not
+  // "target exists".
+  { name: "harness.lock of a first apply --target without --merge", writer: "target-nomerge", step: "lock", existed: false, later: false },
+  // An apply --target that changed only the target and died on the lock: the
+  // retry has nothing to rewrite, but the lock it finds holds no entry for
+  // the target, and it writes that entry.
+  { name: "harness.lock of a first apply --target onto an existing lock with no entry for the target", writer: "target", step: "lock", existed: false, later: "lock-only" },
+  // A failed run started with --strict-lock left the live file written and
+  // the lock recording it as it was: the message names the way around the
+  // drift --strict-lock would refuse the retry on.
+  { name: "harness.lock of a later apply --target started with --strict-lock", writer: "target", step: "lock", existed: true, later: true, strict: true },
+  // The previous bytes of one existing generated file cannot be read: the
+  // rollback keeps the file and says so through the caller's onWarning.
+  { name: "harness.lock of an apply --target whose generated MEMORY.md it could not read", writer: "target", step: "unreadable", existed: true, later: true },
+  // Another run rewrote a generated file after this run wrote it: the
+  // rollback leaves those bytes and says so; a created file it did not find
+  // tampered with is still removed.
+  { name: "harness.lock of an apply --target when another run rewrote its generated settings after it", writer: "target", step: "lock", existed: true, later: true, tamper: "existing" },
+  { name: "harness.lock of a first apply --target when another run rewrote its generated MEMORY.md after it", writer: "target", step: "lock", existed: true, later: false, tamper: "new" },
+  // A symlinked Codex config is named as the operator spelled it, the way
+  // its backup next to the link is named.
+  { name: "harness.lock of a Codex install into a symlinked config", writer: "codex-symlink", step: "lock", existed: true, later: false },
+];
 
 describe("an apply that fails after a live write says what it wrote", () => {
   const roots: string[] = [];
@@ -601,36 +677,33 @@ describe("an apply that fails after a live write says what it wrote", () => {
     for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it.each([
-    ["harness.generated/ of an apply --target over an existing target", "target", "generated", true, false],
-    [".last-apply of an apply --target that created its target", "target", "last-apply", false, false],
-    ["harness.lock of an apply --target over an existing target", "target", "lock", true, false],
-    ["harness.generated/ of a Codex install into an existing config", "codex", "generated", true, false],
-    [".last-apply of a Codex install that created its config", "codex", "last-apply", false, false],
-    ["harness.lock of a Codex install into an existing config", "codex", "lock", true, false],
-    ["harness.generated/ of a later apply --target", "target", "generated", true, true],
-    [".last-apply of a later apply --target", "target", "last-apply", true, true],
-    ["harness.lock of a later apply --target", "target", "lock", true, true],
-    ["harness.generated/ of a later Codex install", "codex", "generated", true, true],
-    [".last-apply of a later Codex install", "codex", "last-apply", true, true],
-    ["harness.lock of a later Codex install", "codex", "lock", true, true],
-    ["the live write of an apply --target itself", "target", "live", true, false],
-    ["the live write of a Codex install itself", "codex", "live", false, false],
-  ] as const)("%s: the operator is told what changed and what to do", async (_name, writer, step, existed, later) => {
+  it.each(LATE_ROWS)("$name: the operator is told what changed and what to do", async (row) => {
     const broken = freshRoot();
     const undisturbed = freshRoot();
-    const failed = lateRun(broken, writer, existed, later);
-    const clean = lateRun(undisturbed, writer, existed, later);
+    const failed = lateRun(broken, row.writer, row.existed, row.later);
+    const clean = lateRun(undisturbed, row.writer, row.existed, row.later);
     await failed.prepare();
     await clean.prepare();
-    const atFault = step === "live" ? failed.live : step === "generated" ? failed.generatedFile : step === "last-apply" ? failed.lastApply : failed.lock;
+    const atFault =
+      row.step === "live" ? failed.live
+      : row.step === "generated" ? failed.generatedFile
+      : row.step === "last-apply" ? failed.lastApply
+      : failed.lock;
+    const seen: string[] = [];
     fault.onWrite = (p) => {
-      if (p === atFault) throw new Error(CAUSE);
+      if (row.step === "unreadable" && p === failed.generatedSettings) fs.chmodSync(failed.generatedMemory, 0o000);
+      if (p === atFault) {
+        if (row.tamper === "existing") fs.writeFileSync(failed.generatedSettings, "written by another run\n");
+        if (row.tamper === "new") fs.writeFileSync(failed.generatedMemory, "written by another run\n");
+        throw new Error(CAUSE);
+      }
     };
 
-    const err = await refusalOf(() => failed.run(at(1)));
+    const err = await refusalOf(() =>
+      failed.run(at(1), { ...(row.strict ? { strictLock: true } : {}), onWarning: (m) => seen.push(m) }),
+    );
 
-    if (step === "live") {
+    if (row.step === "live") {
       // Nothing of the live config changed, so nothing is added to what the
       // write itself said.
       expect(err.message).toBe(CAUSE);
@@ -638,19 +711,51 @@ describe("an apply that fails after a live write says what it wrote", () => {
       expect(err).toBeInstanceOf(HarnessExitError);
       expect((err as HarnessExitError).exitCode).toBe(EX_FAIL);
       expect(err.message).toContain(failed.live);
-      expect(err.message).toContain(existed ? backupsOf(failed.live).at(-1) as string : "new file, there was nothing to back up");
+      expect(err.message).toContain(row.existed ? backupsOf(failed.live).at(-1) as string : "new file, there was nothing to back up");
       expect(err.message).toContain(`Cause: ${CAUSE}`);
-      expect(err.message).toContain("run `harness apply` again");
+      // Not `harness apply`: a bare one drops --target, --runtime/--install
+      // and --overwrite-drift, so it would apply something else entirely.
+      expect(err.message).toContain("run the same command again with the same options");
+      if (row.strict) expect(err.message).toContain("without --strict-lock");
+      else expect(err.message).not.toContain("--strict-lock");
+    }
+    if (row.writer === "codex-symlink") {
+      // Named by the path the operator passed, not by the file the link
+      // leads to (the backup beside the link is spelled the same way, so
+      // matching the path alone would not tell the two apart).
+      expect(err.message).toContain(`${failed.live} (previous content backed up to`);
+      expect(err.message).not.toContain("config-real");
+    }
+    if (row.step === "unreadable") {
+      expect(fs.existsSync(failed.generatedMemory)).toBe(true);
+      expect(seen.some((m) => m.includes(failed.generatedMemory) && m.includes("did not read its previous content"))).toBe(true);
+    }
+    if (row.tamper !== undefined) {
+      const tampered = row.tamper === "existing" ? failed.generatedSettings : failed.generatedMemory;
+      expect(fs.readFileSync(tampered, "utf8")).toBe("written by another run\n");
+      expect(seen.some((m) => m.includes(tampered) && m.includes("no longer holds what harness apply wrote"))).toBe(true);
+      if (row.tamper === "new") expect(fs.existsSync(failed.generatedSettings)).toBe(false);
     }
 
-    // The cause removed, the apply again ends in the files of this same apply
-    // run once with nothing in its way. The two rows that failed at the live
-    // write itself are left out: their retry changes the live file, so it
-    // copies the previous bytes aside once more, which is what it must do.
+    // The cause removed, the same command run again ends in the files of this
+    // same apply run once with nothing in its way. The rows that failed at
+    // the live write itself are left out: their retry changes the live file,
+    // so it copies the previous bytes aside once more, which is what it must
+    // do. The tamper rows are too: they leave a hand-edit behind, and the
+    // next apply refuses on it by design. So is the unreadable row: the file
+    // the rollback could not read it keeps this run's bytes while its record
+    // keeps the old ones, and the next apply refuses on that drift and names
+    // --overwrite-drift - which is what the warning says.
     fault.onWrite = null;
-    await failed.run(at(2));
-    if (step === "live") return;
-    await clean.run(at(1));
+    if (row.step === "live" || row.step === "unreadable" || row.tamper !== undefined) return;
+    if (row.strict) {
+      // A retry that kept --strict-lock refuses on the drift the failed run
+      // itself caused, and writes nothing.
+      const refusedAgain = (await failed.run(at(2), { strictLock: true })) as { outcome: string };
+      expect(refusedAgain.outcome).toBe("lock-drift-refuse");
+    }
+    await failed.run(at(2), {});
+    await clean.run(at(1), {});
     expect(Object.keys(treeOf(broken)).sort()).toEqual(Object.keys(treeOf(undisturbed)).sort());
     expect(treeOf(broken)).toEqual(treeOf(undisturbed));
   });
@@ -708,7 +813,97 @@ describe("an apply that fails after a live write says what it wrote", () => {
     expect(stderr).toContain(target);
     expect(stderr).toContain(backupsOf(target)[0]);
     expect(stderr).toContain(`Cause: ${CAUSE}`);
-    expect(stderr).toContain("run `harness apply` again");
+    expect(stderr).toContain("run the same command again with the same options");
+  });
+
+  // The lock write on the no-changes path repairs what a late failure left
+  // out (no lock, or no current entry for a --target); a repair that cannot
+  // be written must not fail an apply that changed nothing. A rewrite after
+  // asset drift keeps its posture: it is part of clearing the drift.
+  it("a no-changes apply only repairing a missing harness.lock warns when it cannot be written, and ends without changes", async () => {
+    const root = freshRoot();
+    const homeDir = path.join(root, ".claude");
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.writeFileSync(path.join(homeDir, "harness.yaml"), yamlStringify(MANIFEST));
+    const target = path.join(homeDir, "settings.json");
+    fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+    await apply({ homeDir, target, merge: true, now: at(1) });
+    fs.rmSync(path.join(homeDir, "harness.lock"));
+    fs.chmodSync(homeDir, 0o500);
+    let threw: unknown;
+    let result: { outcome: string; warnings: string[] } | undefined;
+    try {
+      result = (await apply({ homeDir, target, merge: true, now: at(2) })) as typeof result;
+    } catch (err) {
+      threw = err;
+    }
+    fs.chmodSync(homeDir, 0o700);
+
+    expect(threw).toBeUndefined();
+    expect(result?.outcome).toBe("no-changes");
+    expect(result?.warnings.some((w) => w.includes("harness.lock") && w.includes("EACCES"))).toBe(true);
+  });
+
+  it("a no-changes apply that must rewrite the lock after asset drift still fails when that write fails", async () => {
+    const root = freshRoot();
+    const homeDir = path.join(root, ".claude");
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.writeFileSync(path.join(homeDir, "harness.yaml"), yamlStringify(MANIFEST));
+    const target = path.join(homeDir, "settings.json");
+    fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+    await apply({ homeDir, target, merge: true, now: at(1) });
+    // The lock records the target; the target is gone, so the next apply
+    // sees drift and must rewrite the lock.
+    fs.rmSync(target);
+    fault.onWrite = (p) => {
+      if (p === path.join(homeDir, "harness.lock")) throw new Error(CAUSE);
+    };
+
+    const err = await refusalOf(() => apply({ homeDir, now: at(2) }));
+
+    expect(err.message).toBe(CAUSE);
+  });
+
+  // Both paths into that message escape what they name: a path with a
+  // control character and a cause with one cannot forge a terminal escape
+  // or split the operator's error line.
+  it("the late-failure message escapes control characters in the paths and in the cause", async () => {
+    const root = freshRoot();
+    const homeDir = path.join(root, ".claude");
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.writeFileSync(path.join(homeDir, "harness.yaml"), yamlStringify(MANIFEST));
+    const target = path.join(homeDir, "set\u0007tings.json");
+    fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+    fault.onWrite = (p) => {
+      if (p === path.join(homeDir, "harness.lock")) throw new Error("denied \u0007 here");
+    };
+
+    const err = await refusalOf(() => apply({ homeDir, target, merge: true, now: at(1) }));
+
+    expect(err.message).not.toContain("\u0007");
+    expect(err.message).toContain("set\\u0007tings.json");
+    expect(err.message).toContain(`set\\u0007tings.json.bak.`);
+    expect(err.message).toContain("Cause: denied \\u0007 here");
+  });
+
+  // The undo set keeps and restores raw bytes: the generated files can hold
+  // bytes that are not valid UTF-8 (an MCP env value written by another
+  // tool), and a rollback must not repair them into replacement characters.
+  it("the rollback restores a generated file that is not valid UTF-8 byte-identical", async () => {
+    const broken = freshRoot();
+    const failed = lateRun(broken, "target", true, true);
+    await failed.prepare();
+    const damaged = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0xc3]);
+    fs.writeFileSync(failed.generatedMemory, damaged);
+    fault.onWrite = (p) => {
+      if (p === failed.lock) throw new Error(CAUSE);
+    };
+
+    const err = await refusalOf(() =>
+      apply({ homeDir: path.join(broken, ".claude"), target: failed.live, merge: true, overwriteDrift: true, yes: true, now: at(1) }),
+    );
+
+    expect(err.message).toContain(`Cause: ${CAUSE}`);
+    expect(fs.readFileSync(failed.generatedMemory)).toEqual(damaged);
   });
 });
-

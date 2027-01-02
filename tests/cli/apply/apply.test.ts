@@ -1158,6 +1158,26 @@ describe("apply --target / --merge", () => {
     expect(JSON.parse(fs.readFileSync(target, "utf8"))).toEqual({ env: { FOO: "1" } });
   });
 
+  it("--target on an existing file that already holds the generated settings is in sync, not refused", async () => {
+    writeManifest({ hooks: [basicHook()] });
+    const target = path.join(tmpHome, "settings.local.json");
+    const first = await apply({ homeDir: tmpHome, target });
+    expect(first.targetWritten).toBe(true);
+    // The same command again: the target holds exactly the bytes this apply
+    // would write, so it is in sync, not something to refuse - this is what
+    // lets the retry of an apply that failed after writing the target
+    // finish instead of meeting "target exists".
+    const again = await apply({ homeDir: tmpHome, target });
+    expect(again.outcome).toBe("no-changes");
+    expect(again.targetWritten).toBe(false);
+    expect(again.targetInSync).toBe(true);
+    // A target holding anything else is still refused.
+    fs.writeFileSync(target, JSON.stringify({ env: { FOO: "1" } }, null, 2));
+    const refused = await apply({ homeDir: tmpHome, target });
+    expect(refused.outcome).toBe("target-exists-refuse");
+    expect(refused.targetInSync).toBe(false);
+  });
+
   it("--target --merge replaces owned keys and preserves the rest", async () => {
     writeManifest({ hooks: [basicHook()] });
     const target = path.join(tmpHome, "settings.local.json");
