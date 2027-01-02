@@ -11,9 +11,11 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 import { generateCodexConfig } from "../../src/cli/apply/generate-codex-config.js";
-import { planCodexConfigInstall, writeCodexConfigInstall } from "../../src/cli/apply/install-codex-config.js";
+import { latestCodexInstallBackup, planCodexConfigInstall, writeCodexConfigInstall } from "../../src/cli/apply/install-codex-config.js";
 import { apply } from "../../src/cli/apply/index.js";
 import { EX_FAIL, HarnessExitError } from "../../src/cli/exit-codes.js";
+import { run } from "../../src/cli/index.js";
+import { RETENTION_KEEP } from "../../src/cli/retention.js";
 import { codexGateDisable } from "../../src/cli/gate/codex-disable.js";
 import { codexGateEnable } from "../../src/cli/gate/codex-enable.js";
 import { gateDisable } from "../../src/cli/gate/disable.js";
@@ -58,15 +60,38 @@ const noSpawn: ClaudeMcpExec = async () => {
   throw new Error("claude must not be spawned");
 };
 
-/** Relative path to base64 bytes, for every file under the temp root. */
-function tree(dir: string = tmp): Record<string, string> {
+/** Relative path to base64 bytes, for every file under `root`. */
+function tree(dir: string = tmp, root: string = tmp): Record<string, string> {
   const out: Record<string, string> = {};
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) Object.assign(out, tree(p));
-    else out[path.relative(tmp, p)] = fs.readFileSync(p).toString("base64");
+    if (e.isDirectory()) Object.assign(out, tree(p, root));
+    else out[path.relative(root, p)] = fs.readFileSync(p).toString("base64");
   }
   return out;
+}
+
+/** Every file under `root`, with each absolute path inside it spelled
+ * `@ROOT/`: `harness.lock` and `.last-apply` name the target by its absolute
+ * path, so two roots run the same way differ only by that spelling. */
+function treeOf(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [rel, b64] of Object.entries(tree(root, root))) {
+    out[rel] = Buffer.from(b64, "base64").toString("utf8").replaceAll(`${root}${path.sep}`, `@ROOT${path.sep}`);
+  }
+  return out;
+}
+
+/** The backups of a live file, by full path: which stamp each carries is the
+ * writer's business, not this test's. */
+function backupsOf(liveFile: string): string[] {
+  const dir = path.dirname(liveFile);
+  const base = path.basename(liveFile);
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.startsWith(`${base}.bak.`) || n.startsWith(`${base}.harness-backup-`))
+    .map((n) => path.join(dir, n))
+    .sort();
 }
 
 const HOOKS = `${JSON.stringify(
@@ -82,17 +107,16 @@ const HOOKS = `${JSON.stringify(
   2,
 )}\n`;
 
-function writeManifest(): void {
-  fs.writeFileSync(
-    path.join(home, "harness.yaml"),
-    yamlStringify({
-      version: 1,
-      tools: { mcp: [], cli: [], skills: { enabled: [], source_dirs: [] }, builtin: { known: [] } },
-      memory: { directories: [] },
-      hooks: [{ name: "h", event: "SessionStart", command: "/h.sh", blocking: false, budget_ms: 30000 }],
-      policies: [],
-    }),
-  );
+const MANIFEST = {
+  version: 1,
+  tools: { mcp: [], cli: [], skills: { enabled: [], source_dirs: [] }, builtin: { known: [] } },
+  memory: { directories: [] },
+  hooks: [{ name: "h", event: "SessionStart", command: "/h.sh", blocking: false, budget_ms: 30000 }],
+  policies: [],
+};
+
+function writeManifest(dir: string = home): void {
+  fs.writeFileSync(path.join(dir, "harness.yaml"), yamlStringify(MANIFEST));
 }
 
 function installCodexBlock(): void {
@@ -321,7 +345,9 @@ describe("a live file that changed since it was read is not overwritten", () => 
     expect(Object.keys(tree()).filter((k) => k.endsWith(".tmp"))).toEqual([]);
   });
 
-  // Two installs of one millisecond share the backup name.
+  // Two installs of one millisecond want the same backup name. The one that
+  // is already there stays exactly as it is; the other takes the next free
+  // name, so no install's backup is ever the one that is lost.
   it.each([
     ["another install put its backup there afterwards", false],
     ["another install's backup was there before", true],
@@ -339,8 +365,11 @@ describe("a live file that changed since it was read is not overwritten", () => 
         { now: at(1) },
       );
     };
-    const backup = `${config}.harness-backup-2026-01-01T00-00-01-000Z`;
-    if (before) fs.writeFileSync(backup, "another run's backup\n");
+    const taken = `${config}.harness-backup-2026-01-01T00-00-01-000Z`;
+    // The name one millisecond later: what the install whose name was taken
+    // writes instead.
+    const nextName = `${config}.harness-backup-2026-01-01T00-00-01-001Z`;
+    if (before) fs.writeFileSync(taken, "another run's backup\n");
     fault.onWrite = (p) => {
       if (p !== config) return;
       fault.onWrite = null;
@@ -350,7 +379,57 @@ describe("a live file that changed since it was read is not overwritten", () => 
 
     expect(() => install("branch-protection")).toThrow(/changed since harness read it/);
 
-    expect(fs.readdirSync(tmp)).toContain(path.basename(backup));
+    if (before) {
+      // The backup that was there first is untouched, and this install's own
+      // backup is gone with the install that rewrote nothing.
+      expect(fs.readFileSync(taken, "utf8")).toBe("another run's backup\n");
+      expect(fs.existsSync(nextName)).toBe(false);
+    } else {
+      // The install that did rewrite the config kept its backup, one name
+      // past the one it found taken; the refused install removed its own.
+      expect(fs.readFileSync(nextName, "utf8")).toBe('model = "gpt-5.5"\n');
+      expect(fs.existsSync(taken)).toBe(false);
+    }
+    expect(backupsOf(config)).toEqual([before ? taken : nextName]);
+  });
+
+  // The name is part of what retention and the gate's dating read, so the
+  // free name has to be one of the same format.
+  it.each([1, 2])("a Codex install whose backup name is taken %d time(s) stores it under the next free name of the same format", async (taken) => {
+    writeManifest();
+    fs.writeFileSync(config, 'model = "gpt-5.5"\n');
+    const stamp = (ms: number): string => new Date(at(1).getTime() + ms).toISOString().replace(/[:.]/g, "-");
+    for (let i = 0; i < taken; i++) fs.writeFileSync(`${config}.harness-backup-${stamp(i)}`, `an older install's backup ${i}\n`);
+
+    await apply({ homeDir: home, runtime: "codex", installCodex: true, codexConfigPath: config, now: at(1) });
+
+    const written = `${config}.harness-backup-${stamp(taken)}`;
+    // The new backup holds the bytes the config held before this install, and
+    // every file it stepped over still holds its own.
+    expect(fs.readFileSync(written, "utf8")).toBe('model = "gpt-5.5"\n');
+    for (let i = 0; i < taken; i++) {
+      expect(fs.readFileSync(`${config}.harness-backup-${stamp(i)}`, "utf8")).toBe(`an older install's backup ${i}\n`);
+    }
+    // The lookup of the newest install backup reads the new name, at its time.
+    expect(latestCodexInstallBackup(config)).toEqual({ ms: at(1).getTime() + taken, path: written });
+  });
+
+  it("retention counts both the backup a Codex install stepped over and the one it wrote", async () => {
+    writeManifest();
+    fs.writeFileSync(config, 'model = "gpt-5.5"\n');
+    const stamp = (ms: number): string => new Date(at(1).getTime() + ms).toISOString().replace(/[:.]/g, "-");
+    // The newest `RETENTION_KEEP` names of this config are all taken, so this
+    // install's backup lands one past them and the oldest of the run goes.
+    for (let i = 0; i < RETENTION_KEEP; i++) fs.writeFileSync(`${config}.harness-backup-${stamp(i)}`, `an older install's backup ${i}\n`);
+
+    await apply({ homeDir: home, runtime: "codex", installCodex: true, codexConfigPath: config, now: at(1) });
+
+    const surviving = fs
+      .readdirSync(tmp)
+      .filter((n) => n.startsWith("config.toml.harness-backup-"))
+      .sort();
+    expect(surviving).toEqual(Array.from({ length: RETENTION_KEEP }, (_, i) => `config.toml.harness-backup-${stamp(i + 1)}`));
+    expect(fs.readFileSync(`${config}.harness-backup-${stamp(RETENTION_KEEP)}`, "utf8")).toBe('model = "gpt-5.5"\n');
   });
 
   it("codex install keeps its config backup when the write fails for another reason", async () => {
@@ -437,3 +516,199 @@ describe("a live file that changed since it was read is not overwritten", () => 
     expect(err.message).toBe(manifest ? `${refusal} (the manifest was copied to ${copy})` : refusal);
   });
 });
+
+// apply writes a live file before its records (`harness.generated/`,
+// `.last-apply`, `harness.lock`), so a step after that write can still fail
+// with the live file already changed and nothing recording the run. The
+// message then names every live file the apply wrote, where the bytes it
+// replaced are (or that the file is new), the cause, and says to apply again;
+// with the cause removed, the next apply ends in exactly the files of an
+// undisturbed one. A failure before the first live write changed nothing to
+// report, so it keeps the message of the write that refused. One table over
+// apply's two live files, each failing step, the live file present (it has a
+// backup) or absent (there was nothing to back up), and the run being the
+// first apply of the installation or a later one (a later one has a record and
+// generated files to put back).
+const CAUSE = "the write failed";
+
+interface LateRun {
+  /** Runs the earlier apply of a row about a later apply: it leaves the record
+   * and the generated files the failing run replaces, then writes the manifest
+   * the failing run reads (one hook more, so that run changes
+   * `harness.generated/`). */
+  prepare: () => Promise<void>;
+  /** The apply whose write fails. `now` is its clock: a retry of a run that
+   * failed at the live write changes the live file itself, so it copies it
+   * aside once more and needs a name of its own. */
+  run: (now: Date) => unknown;
+  /** The live file apply writes. */
+  live: string;
+  /** The generated file of the same apply, for a fault there. */
+  generatedFile: string;
+  /** `.last-apply` and `harness.lock`, for a fault there. */
+  lastApply: string;
+  lock: string;
+}
+
+function lateRun(root: string, writer: "target" | "codex", existed: boolean, later: boolean): LateRun {
+  const homeDir = path.join(root, ".claude");
+  fs.mkdirSync(homeDir, { recursive: true });
+  const manifestPath = path.join(homeDir, "harness.yaml");
+  fs.writeFileSync(manifestPath, yamlStringify(MANIFEST));
+  const generatedDir = path.join(homeDir, "harness.generated");
+  const common = { lastApply: path.join(generatedDir, ".last-apply"), lock: path.join(homeDir, "harness.lock") };
+  const one = writer === "target"
+    ? (() => {
+        const target = path.join(homeDir, "settings.json");
+        if (existed) fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+        return {
+          live: target,
+          generatedFile: path.join(generatedDir, "settings.json"),
+          call: (now: Date): unknown => apply({ homeDir, target, merge: true, now }),
+        };
+      })()
+    : (() => {
+        const configPath = path.join(root, "config.toml");
+        if (existed) fs.writeFileSync(configPath, 'model = "gpt-5.5"\n');
+        return {
+          live: configPath,
+          generatedFile: path.join(generatedDir, "codex", "config.toml"),
+          call: (now: Date): unknown => apply({ homeDir, runtime: "codex", installCodex: true, codexConfigPath: configPath, now }),
+        };
+      })();
+  return {
+    prepare: async () => {
+      if (!later) return;
+      fs.writeFileSync(manifestPath, yamlStringify({ ...MANIFEST, hooks: [] }));
+      await one.call(at(0));
+      fs.writeFileSync(manifestPath, yamlStringify(MANIFEST));
+    },
+    run: one.call,
+    live: one.live,
+    generatedFile: one.generatedFile,
+    ...common,
+  };
+}
+
+describe("an apply that fails after a live write says what it wrote", () => {
+  const roots: string[] = [];
+  const freshRoot = (): string => {
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "harness-late-apply-"));
+    roots.push(root);
+    return root;
+  };
+  afterEach(() => {
+    for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["harness.generated/ of an apply --target over an existing target", "target", "generated", true, false],
+    [".last-apply of an apply --target that created its target", "target", "last-apply", false, false],
+    ["harness.lock of an apply --target over an existing target", "target", "lock", true, false],
+    ["harness.generated/ of a Codex install into an existing config", "codex", "generated", true, false],
+    [".last-apply of a Codex install that created its config", "codex", "last-apply", false, false],
+    ["harness.lock of a Codex install into an existing config", "codex", "lock", true, false],
+    ["harness.generated/ of a later apply --target", "target", "generated", true, true],
+    [".last-apply of a later apply --target", "target", "last-apply", true, true],
+    ["harness.lock of a later apply --target", "target", "lock", true, true],
+    ["harness.generated/ of a later Codex install", "codex", "generated", true, true],
+    [".last-apply of a later Codex install", "codex", "last-apply", true, true],
+    ["harness.lock of a later Codex install", "codex", "lock", true, true],
+    ["the live write of an apply --target itself", "target", "live", true, false],
+    ["the live write of a Codex install itself", "codex", "live", false, false],
+  ] as const)("%s: the operator is told what changed and what to do", async (_name, writer, step, existed, later) => {
+    const broken = freshRoot();
+    const undisturbed = freshRoot();
+    const failed = lateRun(broken, writer, existed, later);
+    const clean = lateRun(undisturbed, writer, existed, later);
+    await failed.prepare();
+    await clean.prepare();
+    const atFault = step === "live" ? failed.live : step === "generated" ? failed.generatedFile : step === "last-apply" ? failed.lastApply : failed.lock;
+    fault.onWrite = (p) => {
+      if (p === atFault) throw new Error(CAUSE);
+    };
+
+    const err = await refusalOf(() => failed.run(at(1)));
+
+    if (step === "live") {
+      // Nothing of the live config changed, so nothing is added to what the
+      // write itself said.
+      expect(err.message).toBe(CAUSE);
+    } else {
+      expect(err).toBeInstanceOf(HarnessExitError);
+      expect((err as HarnessExitError).exitCode).toBe(EX_FAIL);
+      expect(err.message).toContain(failed.live);
+      expect(err.message).toContain(existed ? backupsOf(failed.live).at(-1) as string : "new file, there was nothing to back up");
+      expect(err.message).toContain(`Cause: ${CAUSE}`);
+      expect(err.message).toContain("run `harness apply` again");
+    }
+
+    // The cause removed, the apply again ends in the files of this same apply
+    // run once with nothing in its way. The two rows that failed at the live
+    // write itself are left out: their retry changes the live file, so it
+    // copies the previous bytes aside once more, which is what it must do.
+    fault.onWrite = null;
+    await failed.run(at(2));
+    if (step === "live") return;
+    await clean.run(at(1));
+    expect(Object.keys(treeOf(broken)).sort()).toEqual(Object.keys(treeOf(undisturbed)).sort());
+    expect(treeOf(broken)).toEqual(treeOf(undisturbed));
+  });
+
+  // A run that died on `harness.lock` after writing the live file, the
+  // generated files and the record put those files back, so its next apply
+  // rewrites them and creates the lock. The lock an older harness left out (or
+  // an operator deleted) is the case where nothing is left to rewrite: that
+  // apply still creates the lock, byte-identical to the one of a run that
+  // always had it.
+  it("an apply that finds nothing to rewrite still creates a missing harness.lock", async () => {
+    const scenario = (): { root: string; run: (now: Date) => Promise<unknown> } => {
+      const root = freshRoot();
+      const homeDir = path.join(root, ".claude");
+      fs.mkdirSync(homeDir, { recursive: true });
+      fs.writeFileSync(path.join(homeDir, "harness.yaml"), yamlStringify(MANIFEST));
+      const target = path.join(homeDir, "settings.json");
+      fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+      return { root, run: (now: Date) => apply({ homeDir, target, merge: true, now }) as Promise<unknown> };
+    };
+    const lost = scenario();
+    const kept = scenario();
+    await lost.run(at(1));
+    await kept.run(at(1));
+    fs.rmSync(path.join(lost.root, ".claude", "harness.lock"));
+
+    await lost.run(at(2));
+    await kept.run(at(2));
+
+    expect(fs.existsSync(path.join(lost.root, ".claude", "harness.lock"))).toBe(true);
+    expect(treeOf(lost.root)).toEqual(treeOf(kept.root));
+  });
+
+  it("apply exits 1 with that message when harness.lock cannot be written", async () => {    const root = freshRoot();
+    const homeDir = path.join(root, ".claude");
+    fs.mkdirSync(homeDir, { recursive: true });
+    const manifestPath = path.join(homeDir, "harness.yaml");
+    fs.writeFileSync(manifestPath, yamlStringify(MANIFEST));
+    const target = path.join(homeDir, "settings.json");
+    fs.writeFileSync(target, '{ "env": { "KEEP": "1" } }\n');
+    fault.onWrite = (p) => {
+      if (p === path.join(homeDir, "harness.lock")) throw new Error(CAUSE);
+    };
+    let stderr = "";
+
+    const code = await run({
+      argv: ["apply", "--config", manifestPath, "--target", target, "--merge"],
+      stdout: () => {},
+      stderr: (s: string) => {
+        stderr += s;
+      },
+    });
+
+    expect(code).toBe(EX_FAIL);
+    expect(stderr).toContain(target);
+    expect(stderr).toContain(backupsOf(target)[0]);
+    expect(stderr).toContain(`Cause: ${CAUSE}`);
+    expect(stderr).toContain("run `harness apply` again");
+  });
+});
+
