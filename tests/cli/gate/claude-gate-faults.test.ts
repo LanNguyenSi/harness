@@ -778,6 +778,21 @@ describe("gateDisable: another run writes between this run's read and its write"
     expect(fs.readFileSync(name ?? "", "utf8")).toBe(body);
   });
 
+  it("a refused disable leaves a snapshot that took the retired one's name meanwhile", () => {
+    const original = fs.readFileSync(settingsPath, "utf8");
+    gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    const [name] = liveSnapshots();
+    fs.writeFileSync(settingsPath, original);
+    during("settings", () => {
+      fs.writeFileSync(name ?? "", "another run's snapshot\n");
+      fs.writeFileSync(settingsPath, "{}\n");
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow(/changed since harness read it/);
+
+    expect(fs.readFileSync(name ?? "", "utf8")).toBe("another run's snapshot\n");
+  });
+
   it.skipIf(process.platform === "win32")("a refused settings write after a relocated merge removes the copy", () => {
     gateDisable({ settingsPath, matcher: "Task", now: T1 });
     const beside = liveSnapshots();

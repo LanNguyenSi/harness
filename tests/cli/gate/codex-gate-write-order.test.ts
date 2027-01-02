@@ -259,9 +259,18 @@ describe("codex gate disable: another run writes between this run's read and its
   it("`gate enable` retiring the joined snapshot while a disable is merging into it refuses the disable", () => {
     const installed = fs.readFileSync(configPath, "utf8");
     const joined = disable("apply_patch", 1).snapshotPath;
-    during((p) => p.includes(".bak."), () => void codexGateEnable({ configPath }));
+    // The disable asks for the time after it listed the snapshots and before
+    // it writes anything, so the enable runs in between.
+    const clock = {
+      configPath,
+      matcher: "Bash",
+      get now(): Date {
+        codexGateEnable({ configPath });
+        return at(2);
+      },
+    };
 
-    expect(() => disable("Bash", 2)).toThrow(
+    expect(() => codexGateDisable(clock)).toThrow(
       expect.objectContaining({
         exitCode: 1,
         message: `${joined} changed since harness read it; nothing was written to it, run the command again`,
