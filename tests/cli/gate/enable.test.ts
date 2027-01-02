@@ -11,6 +11,7 @@ import {
   retiredSnapshotNames,
   writeLegacyChain,
 } from "../../_helpers/claude-gate-legacy.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 let tmp: string;
 let settingsPath: string;
@@ -805,5 +806,19 @@ describe("gateEnable: a `__proto__` event of the hooks map", () => {
     expect(result.mode).toBe("restored");
     // The restore wrote the event back byte for byte, beside the group.
     expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+});
+
+// The temp file of a write that a signal ended beside the settings file holds
+// what that write carried (`sweepStaleTempFiles`, `src/cli/retention.ts`). An
+// enable sweeps its directory before it looks for anything, so a run that
+// finds nothing to restore still ends the file's stay.
+describe("gateEnable and the temp file a killed write left", () => {
+  it("removes it even when there is no snapshot to restore", () => {
+    writeSettings({ hooks: {} });
+    const stale = plantStaleTempFile(settingsPath);
+    const r = gateEnable({ settingsPath });
+    expect(r.mode).toBe("no-snapshots");
+    expect(fs.existsSync(stale)).toBe(false);
   });
 });

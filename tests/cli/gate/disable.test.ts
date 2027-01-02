@@ -16,6 +16,7 @@ import {
   retiredSnapshotNames,
   writeLegacyChain,
 } from "../../_helpers/claude-gate-legacy.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 let tmp: string;
 let settingsPath: string;
@@ -758,5 +759,20 @@ describe("gateDisable: a `__proto__` event of the hooks map", () => {
     if (r.mode !== "remove") throw new Error("expected the removal");
     expect(r.removed.map((g) => `${g.event}[${g.index}]`)).toEqual(["__proto__[0]"]);
     expect(writtenHookKeys().keys).toEqual([]);
+  });
+});
+
+// The same temp file, at the disable: it is swept before the disable writes its
+// backup, its snapshot or the settings file, and the disable keeps its result
+// (`sweepStaleTempFiles`, `src/cli/retention.ts`).
+describe("gateDisable and the temp file a killed write left", () => {
+  it("removes it and keeps its own result", () => {
+    writeSettings({
+      hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "harness pack hook pre-tool-use" }] }] },
+    });
+    const stale = plantStaleTempFile(settingsPath);
+    const r = gateDisable({ settingsPath, matcher: "Bash" });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(stale)).toBe(false);
   });
 });

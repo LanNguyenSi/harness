@@ -42,6 +42,7 @@ import {
 } from "../../io/harness-lock.js";
 import { mergeSettings, summarizeMerge } from "../../io/merge-settings.js";
 import {
+  LAST_APPLY_BASENAME,
   buildLastApply,
   lastApplyPath,
   readLastApply,
@@ -87,6 +88,7 @@ import {
   type CodexConfigInstallResult,
 } from "./install-codex-config.js";
 import { backupTargetBeforeOverwrite } from "./target-backup.js";
+import { sweepStaleTempFiles } from "../retention.js";
 import { liveBaseline } from "./live-file.js";
 
 export { GENERATED_DIRNAME };
@@ -1244,6 +1246,34 @@ export async function apply(opts: ApplyOptions = {}): Promise<ApplyResult> {
     if (codexInstallPlan) result.codexConfigInstall = codexInstallOutcome(codexInstallPlan);
     return result;
   }
+
+  // A write that a signal ended between its temp file and its rename left
+  // that temp file beside the file it was writing, holding the content of a
+  // file that can carry MCP env values. Remove those of every directory this
+  // command writes, whatever else this apply does: the dry run returned above,
+  // so a dry run removes nothing, and a refusal that comes later has already
+  // swept. Best effort: what it reports joins `warnings`, never the process
+  // (see `../retention.ts`).
+  sweepStaleTempFiles(
+    [
+      manifestPath,
+      lockPath,
+      path.join(generatedDir, LAST_APPLY_BASENAME),
+      ...expected.map((f) => path.join(generatedDir, f.basename)),
+      ...(targetPath === undefined ? [] : [targetPath]),
+      ...(codexInstallPlan === undefined
+        ? []
+        : codexInstallPlan.linkPath === undefined
+          ? [codexInstallPlan.configPath]
+          : [codexInstallPlan.configPath, codexInstallPlan.linkPath]),
+    ],
+    {
+      warn: (m) => {
+        warnings.push(m);
+        opts.onWarning?.(m);
+      },
+    },
+  );
 
   if (!anyChanged && !targetChanged && !codexInstallChanged && lastApply !== null) {
     // Idempotent no-op for generated files. If asset-content drift was

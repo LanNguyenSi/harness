@@ -95,9 +95,44 @@ export const ATOMIC_WRITE_TEMP_FLAGS: number =
   fs.constants.O_EXCL |
   (fs.constants.O_NOFOLLOW ?? 0);
 
+/** The random bytes {@link randomTempSuffix} puts into a temp name: 64 bits, so the name cannot be predicted and pre-planted. */
+const TEMP_SUFFIX_BYTES = 8;
+
 /** 64 random bits as lowercase hex, so the temp name cannot be predicted and pre-planted. */
 export function randomTempSuffix(): string {
-  return crypto.randomBytes(8).toString("hex");
+  return crypto.randomBytes(TEMP_SUFFIX_BYTES).toString("hex");
+}
+
+/**
+ * The name {@link atomicWriteFile} writes its temp file under, in the target's
+ * own directory: the target's name, the writer's pid and its random suffix,
+ * dotted, hidden, ending in `.tmp`. One spelling, so a later run that looks
+ * for what a killed write left can recognise exactly what this one leaves.
+ */
+export function tempFileName(base: string, pid: number, suffix: string): string {
+  return `.${base}.${pid}.${suffix}.tmp`;
+}
+
+/** The one recogniser of that form: the name of the file it was written for, the writer's pid and its suffix. */
+const TEMP_NAME_RE = new RegExp(`^\\.(.+)\\.(\\d+)\\.([0-9a-f]{${TEMP_SUFFIX_BYTES * 2}})\\.tmp$`);
+
+export interface TempName {
+  /** The file the temp file was written for, as it is named in that directory. */
+  base: string;
+  pid: number;
+  suffix: string;
+}
+
+/** The parts of a name of that form, or null for any other name: the caller then knows it is no temp file of a harness write. A name whose pid is not a plain process id is no such name either. */
+export function parseTempFileName(name: string): TempName | null {
+  const m = TEMP_NAME_RE.exec(name);
+  if (m === null) return null;
+  const base = m[1];
+  const pidText = m[2];
+  const suffix = m[3];
+  if (base === undefined || pidText === undefined || suffix === undefined) return null;
+  const pid = Number(pidText);
+  return Number.isSafeInteger(pid) ? { base, pid, suffix } : null;
 }
 
 /**
@@ -109,12 +144,15 @@ export function randomTempSuffix(): string {
  * that was wider before.
  *
  * The temp file sits next to the target and is opened with
- * {@link ATOMIC_WRITE_TEMP_FLAGS} under a name carrying a random suffix. A
- * file already at that name makes the call throw (`EEXIST`) at once, without
+ * {@link ATOMIC_WRITE_TEMP_FLAGS} under {@link tempFileName}, which carries
+ * the writer's pid. A file already at that name makes the call throw
+ * (`EEXIST`) at once, without
  * touching it: the caller sees an ordinary write failure and keeps its own
  * failure posture. Once the temp file is open, any later failure (write,
- * fsync, close, rename) removes it again; the one path never removed is the
- * one this call did not create.
+ * fsync, close, rename) removes it again; the paths never removed are the
+ * one this call did not create and the one a signal left behind when it
+ * ended the process mid-write, which a later run of `apply` or of a `gate`
+ * verb sweeps (`sweepStaleTempFiles`, `../cli/retention.ts`).
  *
  * With `options.baseline` the target is compared with it directly before the
  * rename ({@link assertUnchanged}); when it differs the call throws, the temp
@@ -138,7 +176,7 @@ export function atomicWriteFile(
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(filePath);
-  const tmpPath = path.join(dir, `.${base}.${process.pid}.${suffix()}.tmp`);
+  const tmpPath = path.join(dir, tempFileName(base, process.pid, suffix()));
   const fd = fs.openSync(tmpPath, ATOMIC_WRITE_TEMP_FLAGS, options.mode ?? 0o600);
   try {
     let written: WrittenFile;

@@ -6,7 +6,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reapedPid } from "../_helpers/killed-write-temp.js";
 
 const fault = vi.hoisted(() => ({ unlinkName: null as string | null, readdirOkCalls: null as number | null, readdirCalls: 0 }));
 
@@ -30,7 +31,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { pruneDatedBackups, pruneRetiredSnapshots } from "../../src/cli/retention.js";
+import { pruneDatedBackups, pruneRetiredSnapshots, sweepStaleTempFiles } from "../../src/cli/retention.js";
 
 let dir: string;
 const warnings: string[] = [];
@@ -93,5 +94,50 @@ describe("pruning is best effort", () => {
     fault.readdirOkCalls = null;
     expect(fs.readdirSync(dir)).toHaveLength(8);
     expect(warnings.join("\n")).toContain("no backup was removed");
+  });
+});
+
+// The same two faults in the sweep of what a killed write left
+// (`sweepStaleTempFiles`): a temp file it cannot remove is one warning and
+// stays, and the sweep goes on with the next one; a directory it cannot list
+// is one warning and removes nothing. The dead pid is a child this test reaped.
+describe("sweeping is best effort", () => {
+  const HEX = "0123456789abcdef";
+  let dead: number;
+
+  beforeAll(() => {
+    dead = reapedPid();
+  });
+
+  /** A temp file of `base`, two hours old, of the pid that is gone. */
+  function plant(base: string): string {
+    const full = path.join(dir, `.${base}.${dead}.${HEX}.tmp`);
+    fs.writeFileSync(full, "secret");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(full, old, old);
+    return full;
+  }
+
+  it("an unlink error is a warning, the file stays, and the next one is still removed", () => {
+    const stays = plant("settings.json");
+    const goes = plant("config.toml");
+    fault.unlinkName = path.basename(stays);
+    let removed: string[] = [];
+    expect(() => {
+      removed = sweepStaleTempFiles([path.join(dir, "settings.json"), path.join(dir, "config.toml")], { warn });
+    }).not.toThrow();
+    expect(removed).toEqual([goes]);
+    expect(fs.existsSync(stays)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(path.basename(stays));
+  });
+
+  it("an unreadable directory is a warning and removes nothing", () => {
+    const planted = plant("settings.json");
+    fault.readdirOkCalls = 0;
+    expect(sweepStaleTempFiles([path.join(dir, "settings.json")], { warn })).toEqual([]);
+    expect(fs.existsSync(planted)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("cannot list");
   });
 });

@@ -38,6 +38,7 @@ import { parseManifest } from "../../../src/schema/index.js";
 import { downgradeToVersion1 } from "../../_helpers/claude-gate-legacy.js";
 import { foldsCase } from "./fold-case.js";
 import { asLegacyInstall } from "./legacy-install.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 // The Codex gate edits the config `harness apply --runtime codex --install`
 // writes, so every fixture here is built by the installer itself.
@@ -2578,5 +2579,28 @@ describe("codex gate disable and enable cycles: retention", () => {
       expect(count("config.toml.", ".bak.")).toBe(7);
       expect(count("config.toml.", ".harness-backup-")).toBe(7);
     });
+  });
+});
+
+// The temp file of a write that a signal ended beside the Codex config holds
+// what that write carried, and a temp file of the config's snapshot or dated
+// backup holds the same env values (`sweepStaleTempFiles`,
+// `src/cli/retention.ts`). The enable sweeps before it looks for a snapshot,
+// the disable before it writes its backup.
+describe("the Codex gate and the temp file a killed write left", () => {
+  it("disable removes the one beside the config and keeps its own result", () => {
+    installConfig(configPath);
+    const stale = plantStaleTempFile(configPath);
+    const r = codexGateDisable({ configPath, matcher: "apply_patch", now: T0 });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+
+  it("enable removes it even when there is no snapshot to restore", () => {
+    installConfig(configPath);
+    const stale = plantStaleTempFile(configPath);
+    const r = codexGateEnable({ configPath });
+    expect(r.mode).toBe("no-snapshots");
+    expect(fs.existsSync(stale)).toBe(false);
   });
 });

@@ -1,19 +1,23 @@
-// Retention for retired gate snapshots and dated backups
-// (`src/cli/retention.ts`). One shared helper serves four name shapes; each
-// case pins one branch: the keep count, the live-snapshot guard, the
-// referenced-backup guard, the exact name match, symlinks, ties, and the
-// rule that an error never escapes. Temp directories only.
+// Retention for retired gate snapshots and dated backups, and for the temp
+// file a killed write left (`src/cli/retention.ts`). One shared helper serves
+// four name shapes; each case pins one branch: the keep count, the
+// live-snapshot guard, the referenced-backup guard, the exact name match,
+// symlinks, ties, and the rule that an error never escapes. The last block
+// pins the sweep: which name families it removes and which entries it keeps.
+// Temp directories only.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   LIVE_SNAPSHOT_PREFIXES,
   pruneDatedBackups,
   pruneRetiredSnapshots,
   RETENTION_KEEP,
   snapshotTargetName,
+  sweepStaleTempFiles,
 } from "../../src/cli/retention.js";
+import { reapedPid } from "../_helpers/killed-write-temp.js";
 import { CODEX_SNAPSHOT_BASENAME_PREFIX } from "../../src/cli/gate/codex-snapshot.js";
 import { SNAPSHOT_BASENAME_PREFIX } from "../../src/cli/gate/snapshot.js";
 import { type ChildRun, distUrl, expectBounded, mkfifo, runChild } from "../_helpers/fifo-child.js";
@@ -565,5 +569,160 @@ describe("snapshotTargetName", () => {
 
   it("returns null for a missing file", () => {
     expect(snapshotTargetName(path.join(dir, "missing.json"))).toBeNull();
+  });
+});
+
+// The temp file of a write that a signal ended between its create and its
+// rename stays beside the file it was writing and holds that file's content,
+// which can be MCP env values, until a later run removes it
+// (`sweepStaleTempFiles`, `src/cli/retention.ts`). Each row pins one condition
+// of the removal or of the protection: the family of the name the temp file
+// was written for, the entry type, the pid, the age, the suffix length. The
+// dead pid is one this file started and reaped, so no process can carry it.
+describe("the temp file a killed write left", () => {
+  const HEX = "0123456789abcdef";
+  const TWO_HOURS = 2 * 60 * 60 * 1000;
+  /** The names harness writes in `dir` for these tests: two live files and `.last-apply`. */
+  const live = (): string[] => [path.join(dir, "settings.json"), path.join(dir, "config.toml"), path.join(dir, ".last-apply")];
+  const tempOf = (base: string, pid: number | string, hex = HEX): string => `.${base}.${pid}.${hex}.tmp`;
+
+  let dead: number;
+  beforeAll(() => {
+    dead = reapedPid();
+  });
+
+  /** `name` in `dir`, two hours old unless the row says otherwise. */
+  function plant(name: string, ageMs = TWO_HOURS): string {
+    const full = path.join(dir, name);
+    fs.writeFileSync(full, "secret");
+    const old = new Date(Date.now() - ageMs);
+    fs.utimesSync(full, old, old);
+    return full;
+  }
+
+  it.each([
+    ["the live file itself", () => tempOf("settings.json", dead)],
+    ["its dated `.bak` backup", () => tempOf(`settings.json.bak.${gateStamp(1)}`, dead)],
+    ["its Codex install backup", () => tempOf(`config.toml.harness-backup-${installStamp(1)}`, dead)],
+    ["a live Claude gate snapshot", () => tempOf(`${SNAPSHOT_BASENAME_PREFIX}${gateStamp(1)}.json`, dead)],
+    ["a retired Codex gate snapshot", () => tempOf(`${CODEX_SNAPSHOT_BASENAME_PREFIX}${gateStamp(1)}.superseded.json`, dead)],
+    ["the `.last-apply` record", () => tempOf(".last-apply", dead)],
+  ])("removes the temp file of %s", (_label, name) => {
+    const full = plant(name());
+    expect(sweepStaleTempFiles(live(), { warn })).toEqual([full]);
+    expect(fs.existsSync(full)).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+
+  it("removes one whatever mode the killed write had asked for", () => {
+    // The mode is the requested one under the umask, never a criterion.
+    const full = plant(tempOf("config.toml", dead));
+    fs.chmodSync(full, 0o644);
+    expect(sweepStaleTempFiles(live(), { warn })).toEqual([full]);
+  });
+
+  it.each([
+    ["its pid is alive", () => tempOf("settings.json", process.pid), TWO_HOURS],
+    ["its pid belongs to the machine's first process", () => tempOf("settings.json", 1), TWO_HOURS],
+    ["it is younger than an hour", () => tempOf("settings.json", dead), 60_000],
+    ["its pid is no process id", () => tempOf("settings.json", "99999999999999999999"), TWO_HOURS],
+    ["its suffix is one hex character shorter", () => tempOf("settings.json", dead, "0123456789abcde"), TWO_HOURS],
+    ["its suffix is one hex character longer", () => tempOf("settings.json", dead, "0123456789abcdef0"), TWO_HOURS],
+    ["its suffix is not lowercase hex", () => tempOf("settings.json", dead, "ABCDEF0123456789"), TWO_HOURS],
+    ["its name is not hidden", () => `settings.json.${dead}.${HEX}.tmp`, TWO_HOURS],
+    ["it is for a name harness never writes", () => tempOf("notes.md", dead), TWO_HOURS],
+    ["it is for a backup shape harness does not write", () => tempOf("settings.json.bak.notorastamp", dead), TWO_HOURS],
+  ])("keeps a temp file when %s", (_label, name, ageMs) => {
+    const full = plant(name(), ageMs);
+    expect(sweepStaleTempFiles(live(), { warn })).toEqual([]);
+    expect(fs.existsSync(full)).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a link of that name, and never touches the file it leads to", () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "harness-retention-temp-out-"));
+    try {
+      const target = path.join(outside, "settings.json");
+      fs.writeFileSync(target, "precious");
+      fs.utimesSync(target, new Date(Date.now() - TWO_HOURS), new Date(Date.now() - TWO_HOURS));
+      const link = path.join(dir, tempOf("settings.json", dead));
+      fs.symlinkSync(target, link);
+      // Old through the link itself, so it is the entry's type that keeps it,
+      // not its age.
+      fs.lutimesSync(link, new Date(Date.now() - TWO_HOURS), new Date(Date.now() - TWO_HOURS));
+      expect(sweepStaleTempFiles(live(), { warn })).toEqual([]);
+      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(target, "utf8")).toBe("precious");
+      expect(warnings).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a directory of that name", () => {
+    const full = path.join(dir, tempOf("settings.json", dead));
+    fs.mkdirSync(full);
+    fs.utimesSync(full, new Date(Date.now() - TWO_HOURS), new Date(Date.now() - TWO_HOURS));
+    expect(sweepStaleTempFiles(live(), { warn })).toEqual([]);
+    expect(fs.statSync(full).isDirectory()).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  // As a plain user pid 1 is not ours to signal, which is exactly what a live
+  // process of somebody else looks like; as root nothing answers `EPERM`, so
+  // the case has no subject there.
+  it.skipIf(process.getuid?.() === 0)("keeps a temp file of a pid that is not ours to signal", () => {
+    try {
+      process.kill(1, 0);
+      throw new Error("expected EPERM for pid 1");
+    } catch (err) {
+      expect((err as NodeJS.ErrnoException).code).toBe("EPERM");
+    }
+    const full = plant(tempOf("settings.json", 1));
+    expect(sweepStaleTempFiles(live(), { warn })).toEqual([]);
+    expect(fs.existsSync(full)).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  it("sweeps each directory of the live files it is given", () => {
+    const sub = path.join(dir, "harness.generated");
+    fs.mkdirSync(sub);
+    const outside = plant(tempOf("settings.json", dead));
+    const inside = path.join(sub, tempOf("settings.json", dead));
+    fs.writeFileSync(inside, "secret");
+    fs.utimesSync(inside, new Date(Date.now() - TWO_HOURS), new Date(Date.now() - TWO_HOURS));
+    expect(sweepStaleTempFiles([path.join(dir, "settings.json"), path.join(sub, "settings.json")], { warn })).toEqual([
+      outside,
+      inside,
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("treats a directory that is not there as nothing to do, and a spelled path the kernel reaches", () => {
+    const real = path.join(dir, "real");
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, path.join(dir, "link"));
+    const name = tempOf("settings.json", dead);
+    const full = path.join(real, name);
+    fs.writeFileSync(full, "secret");
+    fs.utimesSync(full, new Date(Date.now() - TWO_HOURS), new Date(Date.now() - TWO_HOURS));
+    // Removed through the spelling it was given, the way the prunes list and
+    // remove; a directory that is simply not there is nothing to do, silently.
+    expect(sweepStaleTempFiles([path.join(dir, "link", "settings.json"), path.join(dir, "gone", "settings.json")], { warn })).toEqual([
+      path.join(dir, "link", name),
+    ]);
+    expect(fs.existsSync(full)).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+
+  it("does not throw when its warn callback throws", () => {
+    plant(tempOf("settings.json", dead));
+    expect(() =>
+      sweepStaleTempFiles(live(), {
+        warn: () => {
+          throw new Error("boom");
+        },
+      }),
+    ).not.toThrow();
   });
 });

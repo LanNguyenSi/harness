@@ -29,6 +29,7 @@ import {
   type CodexGateSnapshot,
   type CodexRetiredSnapshot,
   latestInstall,
+  openCodexGateRetention,
   planCodexRestore,
   readLiveCodexSnapshots,
   resolveCodexConfig,
@@ -65,7 +66,7 @@ export type CodexGateDisableResult =
       neutralised: CodexDisabledUnit[];
       /** A spent live snapshot this disable retired before starting a fresh one. */
       retired: CodexRetiredSnapshot | null;
-      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      /** Raw retention lines this call reported (the sweep of what a killed write left, and the retire's prune; `../retention.ts`); the CLI prints them through its own io. */
       warnings: string[];
     };
 
@@ -167,9 +168,10 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
   // joins it, which is only possible when the config is exactly what the
   // snapshot left behind, since its pre-disable sha must stay the one state a
   // restore rebuilds.
-  // Raw retention lines the retire's prune reports (`../retention.ts`), for
-  // the result; the CLI caller prints them through its own io.
-  const warnings: string[] = [];
+  // Retention (`../retention.ts`): the sink this call's raw retention lines go
+  // to, and the first of them the sweep of what a write a signal ended left
+  // beside the config, its dated backups and its snapshots.
+  const { warnings, warn } = openCodexGateRetention(opts.onWarning, configPath, requestedPath);
   let live = readLiveCodexSnapshots(requestedPath, (m) => new GateDisableError(m), namedPath).own[0];
   let retired: CodexRetiredSnapshot | null = null;
   if (live !== undefined) {
@@ -186,10 +188,7 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
         live.path,
         spent.why,
         (m) => new GateDisableError(m),
-        (m) => {
-          warnings.push(m);
-          opts.onWarning?.(m);
-        },
+        warn,
         done,
       );
       retired = { from: live.path, to, ...spent };
