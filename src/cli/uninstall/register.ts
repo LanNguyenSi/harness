@@ -17,12 +17,14 @@ export function registerUninstall(
         "state (manifest, lock, harness.generated/ and the leftover " +
         ".understanding-gate/ of the removed gate under " +
         "the state root; hook groups and mcpServers in ~/.claude/settings.json) " +
-        "and prints it. With --apply, backs up settings.json (reversible, with " +
-        "a snapshot of what was removed) and then removes the inventory; the " +
-        "manifest, lock and generated tree are deleted without a backup. " +
-        "settings.json.pre-harness-<TS> backups are listed but never deleted, " +
-        "so the operator can hand them to --restore-from <path> (atomic restore " +
-        "from that file) or `rm` them manually.",
+        "and prints it. With --apply, first copies a present harness.yaml to " +
+        "harness.yaml.bak.uninstall.<TS> beside it (mode 0600; the copy can " +
+        "hold env secrets and stays until you delete it), backs up " +
+        "settings.json (reversible, with a snapshot of what was removed) and " +
+        "then removes the inventory; the lock and generated tree are deleted " +
+        "without a backup. settings.json.pre-harness-<TS> backups are listed " +
+        "but never deleted, so the operator can hand them to --restore-from " +
+        "<path> (atomic restore from that file) or `rm` them manually.",
     )
     .option("--apply", "execute the teardown (default: dry-run listing only)")
     .option(
@@ -86,6 +88,12 @@ export function registerUninstall(
               : `harness install under ${rootsLabel}:\n`,
           );
           if (inv.manifestPath) stdout(`  manifest:  ${inv.manifestPath}\n`);
+          if (inv.manifestPath) {
+            stdout(
+              `             (--apply first copies it to harness.yaml.bak.uninstall.<TS> beside it, mode 0600; ` +
+                `the copy can hold env secrets and stays until you delete it)\n`,
+            );
+          }
           if (inv.lockPath) stdout(`  lock:      ${inv.lockPath}\n`);
           if (inv.generatedDir) stdout(`  generated: ${inv.generatedDir}/\n`);
           if (inv.gateStateDir) stdout(`  gate:      ${inv.gateStateDir}/ (leftover understanding-gate state)\n`);
@@ -127,6 +135,9 @@ export function registerUninstall(
           stdout(`restored ${inv.settingsPath} from ${result.restoredFrom}.\n`);
           stdout(`backup:   ${result.backupPath}\n`);
           stdout(`snapshot: ${result.snapshotPath}\n`);
+          if (result.manifestBackupPath !== null) {
+            stdout(`manifest copy: ${result.manifestBackupPath}\n`);
+          }
           if (result.removedFiles.length > 0) {
             stdout(`removed:\n`);
             for (const f of result.removedFiles) stdout(`  ${f}\n`);
@@ -160,6 +171,9 @@ export function registerUninstall(
           }
           stdout(`backup:   ${result.backupPath}\n`);
           stdout(`snapshot: ${result.snapshotPath}\n`);
+        }
+        if (result.manifestBackupPath !== null) {
+          stdout(`manifest copy: ${result.manifestBackupPath}\n`);
         }
         if (result.removedFiles.length > 0) {
           stdout(`removed from disk:\n`);

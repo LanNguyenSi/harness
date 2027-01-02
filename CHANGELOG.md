@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `harness uninstall --apply` and `--restore-from` now copy a present `harness.yaml` to `harness.yaml.bak.uninstall.<TS>` beside it (mode `0600` whatever the manifest's mode, byte-for-byte, an exclusive create that never overwrites an earlier copy) as the first write, before any settings or filesystem change, so a hand-written manifest is never destroyed without a copy. Both forms print the copy path, the dry run says it will be taken, and a run with no manifest says nothing about one. When the copy cannot be written, or the manifest is not a regular file, the command fails with its other errors' exit code and changes nothing. The copy is not a dated-backup name, so `harness doctor` and the retention rules leave it alone and a later uninstall does not remove it; it can hold env secrets, so delete it yourself when you no longer want it. (#849)
+
 ## [2.9.0] - 2026-12-30
 
 ### Added
