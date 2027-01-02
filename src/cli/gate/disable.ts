@@ -32,6 +32,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { assertUnchanged, atomicWriteFile, removeOwnFile, type WrittenFile } from "../../io/atomic-write.js";
 import { liveBaseline, LiveFileChangedError, newFile } from "../apply/live-file.js";
+import { sweepStaleTempFiles } from "../retention.js";
 import { shellQuote } from "../shell-quote.js";
 import {
   backupPath,
@@ -112,7 +113,7 @@ export type GateDisableResult =
       retired: string[];
       /** A merge into a snapshot beside the settings path moved the snapshot beside the file the path leads to; the old one, under its retired name. */
       carriedFrom?: { from: string; to: string };
-      /** Raw retention lines from the retires' prunes (`../retention.ts`); the CLI prints them through its own io. */
+      /** Raw retention lines this call reported (the sweep of what a killed write left, and the retires' prunes; `../retention.ts`); the CLI prints them through its own io. */
       warnings: string[];
     };
 
@@ -326,13 +327,21 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   const own = settingsOwnEntry(settingsPath);
   const entry = resolveSettingsEntry(settingsPath);
   const backup = backupPath(entry, now);
-  // Raw retention lines the retires' prunes report (`../retention.ts`), for
-  // the result; the CLI caller prints them through its own io.
+  // Raw retention lines this call reports (the sweep below and the retires'
+  // prunes, `../retention.ts`), for the result; the CLI caller prints them
+  // through its own io.
   const warnings: string[] = [];
   const warn = (m: string): void => {
     warnings.push(m);
     opts.onWarning?.(m);
   };
+  // A write a signal ended between its temp file and its rename left that temp
+  // file beside the file it was writing, holding what that write carried: the
+  // settings file, its dated backups and its snapshots all carry MCP env
+  // values. Remove the ones of a process that is gone, before this disable
+  // writes anything (`../retention.ts`). Best effort: a problem is one warning
+  // line, and the disable keeps its result.
+  sweepStaleTempFiles([entry, settingsPath], { warn });
 
   const found = listLiveSnapshots(settingsPath);
   if (!found.ok) {

@@ -18,11 +18,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify as yamlStringify } from "yaml";
-import { apply } from "../../../src/cli/apply/index.js";
+import { GENERATED_DIRNAME, SETTINGS_BASENAME, apply } from "../../../src/cli/apply/index.js";
 import { buildProgram } from "../../../src/cli/index.js";
 import { HarnessExitError } from "../../../src/cli/exit-codes.js";
 import { LAST_APPLY_BASENAME } from "../../../src/io/last-apply.js";
 import { LOCK_BASENAME } from "../../../src/io/harness-lock.js";
+import { plantStaleTempFile, reapedPid } from "../../_helpers/killed-write-temp.js";
 
 let tmpHome: string;
 
@@ -491,4 +492,44 @@ describe("apply --target: a target that changed while the command held it is not
       );
     },
   );
+});
+
+// The temp file of a write that a signal ended stays beside the file it was
+// writing and holds its content, which can be MCP env values, until a later
+// run removes it (`sweepStaleTempFiles`, `src/cli/retention.ts`). An apply
+// sweeps every directory it writes: the manifest's, the target's (the same
+// directory here), `harness.lock`, `harness.generated/` and `.last-apply` in
+// it. It sweeps on a run that changes nothing too, and never on a dry run.
+describe("apply --target and the temp file a killed write left", () => {
+  /** One per directory this command writes: the manifest, the lock, the target, and the generated file and record. */
+  function plantAll(pid: number): string[] {
+    const generated = path.join(tmpHome, GENERATED_DIRNAME);
+    return [
+      plantStaleTempFile(path.join(tmpHome, "harness.yaml"), pid),
+      plantStaleTempFile(path.join(tmpHome, LOCK_BASENAME), pid),
+      plantStaleTempFile(targetPath(), pid),
+      plantStaleTempFile(path.join(generated, SETTINGS_BASENAME), pid),
+      plantStaleTempFile(path.join(generated, LAST_APPLY_BASENAME), pid),
+    ];
+  }
+
+  it("a run that changes nothing still removes the stale temp file of each file it writes", async () => {
+    writeManifest();
+    const target = targetPath();
+    await apply({ homeDir: tmpHome, target, now: NOW });
+    const planted = plantAll(reapedPid());
+    const r = await apply({ homeDir: tmpHome, target, merge: true, now: NOW });
+    expect(r.outcome).toBe("no-changes");
+    expect(planted.filter((p) => fs.existsSync(p))).toEqual([]);
+  });
+
+  it("a dry run removes none of them", async () => {
+    writeManifest();
+    const target = targetPath();
+    await apply({ homeDir: tmpHome, target, now: NOW });
+    const planted = plantAll(reapedPid());
+    const r = await apply({ homeDir: tmpHome, target, merge: true, dryRun: true, now: NOW });
+    expect(r.dryRun).toBe(true);
+    expect(planted.filter((p) => fs.existsSync(p))).toEqual(planted);
+  });
 });

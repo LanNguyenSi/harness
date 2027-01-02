@@ -34,10 +34,19 @@
 //
 // Pruning is best effort: it never throws, an error becomes a warning and
 // the operation that triggered it keeps its result.
+//
+// A fifth job lives here too, and shares nothing with the four families: a
+// later run removes the temp file a killed write left beside the file it was
+// writing (`sweepStaleTempFiles`, at the end of this file).
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { parseTempFileName } from "../io/atomic-write.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
+import {
+  SNAPSHOT_BASENAME_PREFIX as UNINSTALL_SNAPSHOT_PREFIX,
+  BACKUP_INFIX as UNINSTALL_BACKUP_INFIX,
+} from "./uninstall/snapshot.js";
 
 /** How many of each family stay: the newest five. The recovery hints in the
  * gate and apply messages name "the most recent" backup, which stays. */
@@ -297,5 +306,151 @@ export function snapshotTargetName(snapshotFile: string): string | null {
     return name === "" || name === "." || name === ".." ? null : name;
   } catch {
     return null;
+  }
+}
+
+/** How old a temp file of a pid that is gone must be before a later run removes it: one hour. */
+export const STALE_TEMP_MAX_AGE_MS = 60 * 60 * 1000;
+
+export interface SweepOptions {
+  /** Receives one line per problem; defaults to stderr. */
+  warn?: (message: string) => void;
+}
+
+/** True when no process with `pid` is there any more. Only `ESRCH` says gone: a pid that is not ours to signal (`EPERM`) is alive, and so is one the platform answers for any other reason. */
+function pidIsGone(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** The stamp of a gate snapshot's name (live or retired, either runtime), or null when the name is not one. */
+function gateSnapshotStamp(name: string): number | null {
+  for (const prefix of LIVE_SNAPSHOT_PREFIXES) {
+    if (!name.startsWith(prefix)) continue;
+    for (const suffix of [".json", ...RETIRED_SNAPSHOT_SUFFIXES]) {
+      if (!name.endsWith(suffix)) continue;
+      const ms = stampMs(name.slice(prefix.length, name.length - suffix.length), GATE_STAMP);
+      if (ms !== null) return ms;
+    }
+  }
+  return null;
+}
+
+/** The stamp of an uninstall settings-backup's name (`<base>.bak.uninstall.<stamp>`), or null. `harness uninstall --apply` writes it through a temp file beside the settings file (uninstall/index.ts), so a killed uninstall leaves its temp file for a later run. The stamp is the gate stamp (`toISOString` with `:` as `-`). */
+function uninstallBackupStamp(name: string, base: string): number | null {
+  const marker = `${base}${UNINSTALL_BACKUP_INFIX}`;
+  if (!name.startsWith(marker)) return null;
+  return stampMs(name.slice(marker.length), GATE_STAMP);
+}
+
+/** The stamp of an uninstall snapshot's name (`harness.uninstall.<stamp>.json`), or null. It carries no file name, so it is recognised by its own prefix; likewise written through a temp file by `harness uninstall --apply`. */
+function uninstallSnapshotStamp(name: string): number | null {
+  if (!name.startsWith(UNINSTALL_SNAPSHOT_PREFIX) || !name.endsWith(".json")) return null;
+  return stampMs(name.slice(UNINSTALL_SNAPSHOT_PREFIX.length, name.length - ".json".length), GATE_STAMP);
+}
+
+/** Is `name` a file harness writes in the directory it sweeps: one the caller named, a dated backup of one of those, a gate snapshot of either runtime, or one of the two names `harness uninstall --apply` writes beside the settings file (its `.bak.uninstall` backup and its `harness.uninstall` snapshot)? */
+function harnessWrittenName(name: string, writtenNames: readonly string[]): boolean {
+  if (writtenNames.includes(name)) return true;
+  for (const base of writtenNames) {
+    if (datedBackupStamp(name, base, "bak") !== null) return true;
+    if (datedBackupStamp(name, base, "harness-backup") !== null) return true;
+    if (uninstallBackupStamp(name, base) !== null) return true;
+  }
+  if (uninstallSnapshotStamp(name) !== null) return true;
+  return gateSnapshotStamp(name) !== null;
+}
+
+/**
+ * Remove the temp files a killed write left in the directories of
+ * `liveFiles`, the files harness writes there.
+ *
+ * `atomicWriteFile` renames its temp file into place, so a process that ends
+ * between creating that file and renaming it leaves `.<name>.<pid>.<hex>.tmp`
+ * beside the file it was writing (the one form of that name is shared with
+ * the writer: {@link parseTempFileName}). What it holds is the content that
+ * write was carrying, so until it goes it can hold the secrets of the live
+ * file it was written for, and a temp file of a dated backup or of a gate
+ * snapshot holds the same env values as the settings or config file beside it.
+ *
+ * Each directory is swept for the temp files of the `liveFiles` in it and of
+ * the names built from them, so a file is removed only when all of this holds:
+ *
+ *   - its name is exactly that form, and the name it carries is one harness
+ *     writes in this directory: a `liveFiles` basename, a dated backup of one
+ *     of them, a gate snapshot of either runtime (retired ones included), or
+ *     one of the two names `harness uninstall --apply` writes beside the
+ *     settings file (its `.bak.uninstall` backup and its `harness.uninstall`
+ *     snapshot);
+ *   - the entry is a regular file by `lstat`: a link of that name, a directory
+ *     or anything else stays, and since removal is `unlink` on the entry the
+ *     listing named, nothing outside the directory can be reached through it;
+ *   - its pid names no process (`ESRCH`); a running one, one not ours to
+ *     signal, or a pid that is no process id at all keeps the file, which is
+ *     also what a harness writing right now looks like;
+ *   - its mtime is older than {@link STALE_TEMP_MAX_AGE_MS}, so a file whose
+ *     write is still in flight is never touched.
+ *
+ * Outside that boundary, and accepted: a file somebody made by hand of exactly
+ * that form, for a name harness writes, of a pid that is gone and old, goes
+ * like any other; and once the file is older than an hour, a pid from another
+ * process namespace (a container's) can read as gone although its writer lives.
+ *
+ * The mode of the temp file is never a criterion: it is the requested mode
+ * under the umask, and a rewrite of a wider file is exactly what tightens it.
+ *
+ * Like the prunes this is best effort: it never throws, an error becomes one
+ * warning line, and the command that swept keeps its own result. A dry run
+ * does not sweep at all, so it removes nothing. Returns the paths removed.
+ */
+export function sweepStaleTempFiles(liveFiles: readonly string[], opts: SweepOptions = {}): string[] {
+  const warn = safeWarn(opts.warn);
+  try {
+    const byDir = new Map<string, Set<string>>();
+    for (const file of liveFiles) {
+      const names = byDir.get(path.dirname(file));
+      if (names === undefined) byDir.set(path.dirname(file), new Set([path.basename(file)]));
+      else names.add(path.basename(file));
+    }
+    const removed: string[] = [];
+    for (const [dir, names] of byDir) {
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(dir);
+      } catch (err) {
+        if (!isMissing(err)) warn(`cannot list ${dir} to remove the temp files a killed write left (${describeError(err)}); nothing was removed`);
+        continue;
+      }
+      const oldest = Date.now() - STALE_TEMP_MAX_AGE_MS;
+      for (const name of entries) {
+        const temp = parseTempFileName(name);
+        if (temp === null || !harnessWrittenName(temp.base, [...names])) continue;
+        const full = entryIn(dir, name);
+        let st: fs.Stats;
+        try {
+          st = fs.lstatSync(full);
+        } catch {
+          continue;
+        }
+        if (!st.isFile()) continue;
+        if (!pidIsGone(temp.pid)) continue;
+        if (st.mtimeMs >= oldest) continue;
+        try {
+          fs.unlinkSync(full);
+          removed.push(full);
+        } catch (err) {
+          if (!isMissing(err)) warn(`cannot remove ${full} (${describeError(err)}); it stays`);
+        }
+      }
+    }
+    return removed;
+  } catch (err) {
+    warn(`removing the temp files a killed write left failed (${describeError(err)})`);
+    return [];
   }
 }

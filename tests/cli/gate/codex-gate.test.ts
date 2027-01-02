@@ -38,6 +38,7 @@ import { parseManifest } from "../../../src/schema/index.js";
 import { downgradeToVersion1 } from "../../_helpers/claude-gate-legacy.js";
 import { foldsCase } from "./fold-case.js";
 import { asLegacyInstall } from "./legacy-install.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 // The Codex gate edits the config `harness apply --runtime codex --install`
 // writes, so every fixture here is built by the installer itself.
@@ -2579,4 +2580,68 @@ describe("codex gate disable and enable cycles: retention", () => {
       expect(count("config.toml.", ".harness-backup-")).toBe(7);
     });
   });
+});
+
+// The temp file of a write that a signal ended beside the Codex config holds
+// what that write carried, and a temp file of the config's snapshot or dated
+// backup holds the same env values (`sweepStaleTempFiles`,
+// `src/cli/retention.ts`). The enable sweeps before it looks for a snapshot,
+// the disable before it writes its backup.
+describe("the Codex gate and the temp file a killed write left", () => {
+  it("disable removes the one beside the config and keeps its own result", () => {
+    installConfig(configPath);
+    const stale = plantStaleTempFile(configPath);
+    const r = codexGateDisable({ configPath, matcher: "apply_patch", now: T0 });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+
+  it("enable removes it even when there is no snapshot to restore", () => {
+    installConfig(configPath);
+    const stale = plantStaleTempFile(configPath);
+    const r = codexGateEnable({ configPath });
+    expect(r.mode).toBe("no-snapshots");
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+
+  // `configPath` (the resolved file) and `requestedPath` (the link the operator
+  // spelled) are two directories: the Codex gate sweeps both, so a temp file of
+  // either spelling of the config goes. Sweeping only one leaves the other.
+  it("disable removes one beside a symlinked config and one beside the file it leads to", () => {
+    const realDir = path.join(path.dirname(configPath), "real");
+    fs.mkdirSync(realDir, { recursive: true });
+    const real = path.join(realDir, "config.toml");
+    installConfig(real);
+    fs.symlinkSync(real, configPath);
+    const atLink = plantStaleTempFile(configPath);
+    const atReal = plantStaleTempFile(real);
+    const r = codexGateDisable({ configPath, matcher: "apply_patch", now: T0 });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(atLink)).toBe(false);
+    expect(fs.existsSync(atReal)).toBe(false);
+  });
+
+  // A temp file the sweep cannot remove is one retention warning that reaches
+  // the caller's sink, and the command still succeeds (the write that could
+  // not happen is not the sweep's job to fail on). A read-only directory makes
+  // the unlink fail; an enable with no snapshot writes nothing else. As root a
+  // directory is always writable, so the case has no subject there.
+  it.skipIf(process.getuid?.() === 0)(
+    "enable succeeds and warns, naming a temp file it cannot remove",
+    () => {
+      installConfig(configPath);
+      const stale = plantStaleTempFile(configPath);
+      const codexDir = path.dirname(configPath);
+      fs.chmodSync(codexDir, 0o500);
+      const warned: string[] = [];
+      try {
+        const r = codexGateEnable({ configPath, onWarning: (m) => warned.push(m) });
+        expect(r.mode).toBe("no-snapshots");
+        expect(fs.existsSync(stale)).toBe(true);
+        expect(warned.some((w) => w.includes(path.basename(stale)))).toBe(true);
+      } finally {
+        fs.chmodSync(codexDir, 0o755);
+      }
+    },
+  );
 });

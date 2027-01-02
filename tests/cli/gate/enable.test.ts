@@ -11,6 +11,7 @@ import {
   retiredSnapshotNames,
   writeLegacyChain,
 } from "../../_helpers/claude-gate-legacy.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 let tmp: string;
 let settingsPath: string;
@@ -805,5 +806,36 @@ describe("gateEnable: a `__proto__` event of the hooks map", () => {
     expect(result.mode).toBe("restored");
     // The restore wrote the event back byte for byte, beside the group.
     expect(fs.readFileSync(settingsPath, "utf8")).toBe(original);
+  });
+});
+
+// The temp file of a write that a signal ended beside the settings file holds
+// what that write carried (`sweepStaleTempFiles`, `src/cli/retention.ts`). An
+// enable sweeps its directory before it looks for anything, so a run that
+// finds nothing to restore still ends the file's stay.
+describe("gateEnable and the temp file a killed write left", () => {
+  it("removes it even when there is no snapshot to restore", () => {
+    writeSettings({ hooks: {} });
+    const stale = plantStaleTempFile(settingsPath);
+    const r = gateEnable({ settingsPath });
+    expect(r.mode).toBe("no-snapshots");
+    expect(fs.existsSync(stale)).toBe(false);
+  });
+
+  // `entry` (the file the link leads to) and `settingsPath` (the link) are two
+  // directories: an enable sweeps both, so a temp file of either spelling of
+  // the settings file goes. Sweeping only one of them leaves the other.
+  it("removes one beside a symlinked settings file and one beside the file it leads to", () => {
+    const realDir = path.join(tmp, "dotfiles");
+    fs.mkdirSync(realDir, { recursive: true });
+    const real = path.join(realDir, "settings.json");
+    fs.writeFileSync(real, `${JSON.stringify({ hooks: {} }, null, 2)}\n`);
+    fs.symlinkSync(real, settingsPath);
+    const atLink = plantStaleTempFile(settingsPath);
+    const atReal = plantStaleTempFile(real);
+    const r = gateEnable({ settingsPath });
+    expect(r.mode).toBe("no-snapshots");
+    expect(fs.existsSync(atLink)).toBe(false);
+    expect(fs.existsSync(atReal)).toBe(false);
   });
 });

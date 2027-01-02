@@ -6,9 +6,15 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reapedPid } from "../_helpers/killed-write-temp.js";
 
-const fault = vi.hoisted(() => ({ unlinkName: null as string | null, readdirOkCalls: null as number | null, readdirCalls: 0 }));
+const fault = vi.hoisted(() => ({
+  unlinkName: null as string | null,
+  readdirOkCalls: null as number | null,
+  readdirFailName: null as string | null,
+  readdirCalls: 0,
+}));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -22,6 +28,9 @@ vi.mock("node:fs", async (importOriginal) => {
     }) as typeof actual.unlinkSync,
     readdirSync: ((...args: Parameters<typeof actual.readdirSync>) => {
       fault.readdirCalls += 1;
+      if (fault.readdirFailName !== null && String(args[0]).endsWith(fault.readdirFailName)) {
+        throw Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" });
+      }
       if (fault.readdirOkCalls !== null && fault.readdirCalls > fault.readdirOkCalls) {
         throw Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" });
       }
@@ -30,7 +39,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { pruneDatedBackups, pruneRetiredSnapshots } from "../../src/cli/retention.js";
+import { pruneDatedBackups, pruneRetiredSnapshots, sweepStaleTempFiles } from "../../src/cli/retention.js";
 
 let dir: string;
 const warnings: string[] = [];
@@ -41,6 +50,7 @@ const warn = (m: string): void => {
 beforeEach(() => {
   fault.unlinkName = null;
   fault.readdirOkCalls = null;
+  fault.readdirFailName = null;
   fault.readdirCalls = 0;
   warnings.length = 0;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-retention-faults-"));
@@ -93,5 +103,93 @@ describe("pruning is best effort", () => {
     fault.readdirOkCalls = null;
     expect(fs.readdirSync(dir)).toHaveLength(8);
     expect(warnings.join("\n")).toContain("no backup was removed");
+  });
+});
+
+// The same two faults in the sweep of what a killed write left
+// (`sweepStaleTempFiles`): a temp file it cannot remove is one warning and
+// stays, and the sweep goes on with the next one; a directory it cannot list
+// is one warning and removes nothing. The dead pid is a child this test reaped.
+describe("sweeping is best effort", () => {
+  const HEX = "0123456789abcdef";
+  let dead: number;
+
+  beforeAll(() => {
+    dead = reapedPid();
+  });
+
+  /** A temp file of `base`, two hours old, of the pid that is gone. */
+  function plant(base: string): string {
+    const full = path.join(dir, `.${base}.${dead}.${HEX}.tmp`);
+    fs.writeFileSync(full, "secret");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(full, old, old);
+    return full;
+  }
+
+  /** A temp file of `base` inside `at` (a subdirectory of `dir`). */
+  function plantIn(at: string, base: string): string {
+    const full = path.join(at, `.${base}.${dead}.${HEX}.tmp`);
+    fs.writeFileSync(full, "secret");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(full, old, old);
+    return full;
+  }
+
+  it("an unlink error is a warning, the file stays, and the next one is still removed", () => {
+    const stays = plant("settings.json");
+    const goes = plant("config.toml");
+    fault.unlinkName = path.basename(stays);
+    let removed: string[] = [];
+    expect(() => {
+      removed = sweepStaleTempFiles([path.join(dir, "settings.json"), path.join(dir, "config.toml")], { warn });
+    }).not.toThrow();
+    expect(removed).toEqual([goes]);
+    expect(fs.existsSync(stays)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(path.basename(stays));
+  });
+
+  // A directory that cannot be listed is one warning, and the sweep goes on
+  // with the next live file's directory: a `return` after the failure (rather
+  // than `continue`) would stop the whole sweep and leave the second file's
+  // temp in place. The two live files sit in two directories; only the first
+  // fails to list.
+  it("an unreadable directory is a warning, and the next one is still swept", () => {
+    const blocked = path.join(dir, "blocked");
+    const open = path.join(dir, "open");
+    fs.mkdirSync(blocked);
+    fs.mkdirSync(open);
+    const stays = plantIn(blocked, "settings.json");
+    const goes = plantIn(open, "settings.json");
+    fault.readdirFailName = "blocked";
+    let removed: string[] = [];
+    expect(() => {
+      removed = sweepStaleTempFiles([path.join(blocked, "settings.json"), path.join(open, "settings.json")], { warn });
+    }).not.toThrow();
+    expect(removed).toEqual([goes]);
+    expect(fs.existsSync(stays)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("cannot list");
+    expect(warnings[0]).toContain(blocked);
+  });
+
+  // The warn sink is wrapped so a broken one cannot fail the sweep. This makes
+  // the sweep warn for real (an unlink that fails), so the wrapper is what
+  // holds, not the absence of any warning.
+  it("a warn callback that throws does not escape, after the sweep really warned", () => {
+    const stays = plant("settings.json");
+    fault.unlinkName = path.basename(stays);
+    let warned = false;
+    expect(() =>
+      sweepStaleTempFiles([path.join(dir, "settings.json")], {
+        warn: (m) => {
+          warned = true;
+          throw new Error("boom");
+        },
+      }),
+    ).not.toThrow();
+    expect(warned).toBe(true);
+    expect(fs.existsSync(stays)).toBe(true);
   });
 });

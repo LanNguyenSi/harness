@@ -24,6 +24,7 @@ import {
   codexUnitsOff,
   type ForeignCodexSnapshot,
   latestInstall,
+  openCodexGateRetention,
   planCodexRestore,
   readCodexSnapshot,
   readLiveCodexSnapshots,
@@ -65,7 +66,7 @@ interface SnapshotBase extends EnableBase {
   missing: string[];
   /** The snapshot considered, under its retired name once it was retired. */
   snapshotPath: string;
-  /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+  /** Raw retention lines this call reported (the sweep of what a killed write left, and the retire's prune; `../retention.ts`); the CLI prints them through its own io. */
   warnings: string[];
 }
 
@@ -124,6 +125,10 @@ function disabledIds(text: string, configPath: string, namedPath: string | null)
 
 export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEnableResult {
   const { requestedPath, configPath, namedPath } = resolveCodexConfig(opts, (m) => new GateEnableError(m));
+  // Retention (`../retention.ts`): the sink this call's raw retention lines go
+  // to, and the first of them the sweep of what a write a signal ended left
+  // beside the config, its dated backups and its snapshots.
+  const { warnings, warn } = openCodexGateRetention(opts.onWarning, configPath, requestedPath);
   const { own, foreign: skippedForeign } = readLiveCodexSnapshots(
     requestedPath,
     (m) => new GateEnableError(m),
@@ -217,19 +222,13 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
   // snapshot the file already matches (or whose units are all enabled after
   // a forced restore), which the next enable retires.
   let retired: CodexRetiredSnapshot | null = null;
-  // Raw retention lines the retire's prune reports (`../retention.ts`), for
-  // the result; the CLI caller prints them through its own io.
-  const warnings: string[] = [];
   if (retire !== null) {
     const done = backup !== undefined ? `restored ${restoredCount} hook unit(s) into ${requestedPath}, but ` : "";
     const to = retireCodexSnapshot(
       live.path,
       retire.why,
       (m) => new GateEnableError(m),
-      (m) => {
-        warnings.push(m);
-        opts.onWarning?.(m);
-      },
+      warn,
       done,
       backup !== undefined ? [backup] : [],
       (retiredPath) => {

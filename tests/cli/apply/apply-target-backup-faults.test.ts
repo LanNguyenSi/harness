@@ -16,12 +16,18 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stringify as yamlStringify } from "yaml";
 
-const fault = vi.hoisted(() => ({ failWrite: false, failFsync: false, failChmod: false }));
+const fault = vi.hoisted(() => ({ failWrite: false, failFsync: false, failChmod: false, unlinkName: null as string | null }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    unlinkSync: ((...args: Parameters<typeof actual.unlinkSync>) => {
+      if (fault.unlinkName !== null && String(args[0]).endsWith(fault.unlinkName)) {
+        throw Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" });
+      }
+      return actual.unlinkSync(...args);
+    }) as typeof actual.unlinkSync,
     writeSync: ((...args: Parameters<typeof actual.writeSync>) => {
       if (fault.failWrite && typeof args[0] === "number") {
         throw Object.assign(new Error("EIO: i/o error, write"), { code: "EIO" });
@@ -51,6 +57,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 import { apply } from "../../../src/cli/apply/index.js";
 import { HarnessExitError } from "../../../src/cli/exit-codes.js";
+import { plantStaleTempFile } from "../../_helpers/killed-write-temp.js";
 
 let tmpHome: string;
 
@@ -58,6 +65,7 @@ beforeEach(() => {
   fault.failWrite = false;
   fault.failFsync = false;
   fault.failChmod = false;
+  fault.unlinkName = null;
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "harness-target-backup-faults-"));
 });
 
@@ -170,5 +178,22 @@ describe("apply --target backup: copy failure after the destination is opened", 
     const r = await apply({ homeDir: tmpHome, target, force: true, now: NOW });
     expect(r.targetBackupPath).toBe(backupName(target));
     expect(fs.readFileSync(backupName(target), "utf8")).toBe(HAND_EDITED);
+  });
+});
+
+// A stale temp file the sweep cannot remove is one warning line that joins the
+// apply's own `warnings`, and the apply still succeeds: the sweep is best
+// effort and its problem is not a write that failed
+// (`sweepStaleTempFiles`, `src/cli/retention.ts`).
+describe("apply and a stale temp file it cannot remove", () => {
+  it("warns, naming the file, and the apply still succeeds", async () => {
+    writeManifest();
+    await apply({ homeDir: tmpHome });
+    const stale = plantStaleTempFile(path.join(tmpHome, "harness.yaml"));
+    fault.unlinkName = path.basename(stale);
+    const r = await apply({ homeDir: tmpHome });
+    expect(r.outcome).toBe("no-changes");
+    expect(fs.existsSync(stale)).toBe(true);
+    expect(r.warnings.filter((w) => w.includes(path.basename(stale))).length).toBeGreaterThan(0);
   });
 });

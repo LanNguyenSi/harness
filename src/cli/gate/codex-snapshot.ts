@@ -33,7 +33,7 @@ import {
 } from "../apply/install-codex-config.js";
 import { kernelEntry, linkChain } from "./link-chain.js";
 import { shellQuote } from "../shell-quote.js";
-import { pruneDatedBackups, pruneRetiredSnapshots, snapshotTargetName } from "../retention.js";
+import { pruneDatedBackups, pruneRetiredSnapshots, snapshotTargetName, sweepStaleTempFiles } from "../retention.js";
 import { listSnapshots, namesSameEntry, SNAPSHOT_BASENAME_SUFFIX, snapshotFieldProblem } from "./snapshot.js";
 
 export const CODEX_SNAPSHOT_BASENAME_PREFIX = "harness.gate-disable-codex.";
@@ -264,6 +264,29 @@ function pruneAfterRetire(retired: string, keep: readonly string[], warn: (messa
   if (target === null) return;
   pruneDatedBackups(path.join(dir, target), "bak", { exclude: keep, warn });
   pruneDatedBackups(path.join(dir, target), "harness-backup", { exclude: keep, warn });
+}
+
+/**
+ * The retention of one Codex gate call (`../retention.ts`), opened before that
+ * call touches the config. It returns the sink the call's raw retention lines
+ * go to (each one into the result's `warnings` and, at once, into the caller's
+ * own sink, so a later throw does not lose it) and, as its first act, sweeps
+ * the temp files a write that a signal ended left beside the config
+ * (`configPath`) and beside the path the operator spelled (`requestedPath`).
+ * Best effort: nothing here throws.
+ */
+export function openCodexGateRetention(
+  onWarning: ((message: string) => void) | undefined,
+  configPath: string,
+  requestedPath: string,
+): { warnings: string[]; warn: (message: string) => void } {
+  const warnings: string[] = [];
+  const warn = (m: string): void => {
+    warnings.push(m);
+    onWarning?.(m);
+  };
+  sweepStaleTempFiles([configPath, requestedPath], { warn });
+  return { warnings, warn };
 }
 
 /** The ways out of a live snapshot that no gate command can apply. */

@@ -27,6 +27,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { atomicWriteFile } from "../../io/atomic-write.js";
 import { liveBaseline } from "../apply/live-file.js";
+import { sweepStaleTempFiles } from "../retention.js";
 import {
   changedLabel,
   claudeEnableRefusal,
@@ -93,7 +94,7 @@ export type GateEnableResult =
       alreadyBack: string[];
       /** `--force` only: groups of the file taken as back for a snapshot group with the same event and matcher, with both groups' commands. */
       accepted: string[];
-      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      /** Raw retention lines this call reported (the sweep of what a killed write left, and the retire's prune; `../retention.ts`); the CLI prints them through its own io. */
       warnings: string[];
     }
   | {
@@ -109,7 +110,7 @@ export type GateEnableResult =
       alreadyBack: string[];
       /** `--force` only: groups of the file taken as back for a snapshot group with the same event and matcher, with both groups' commands. */
       accepted: string[];
-      /** Raw retention lines from the retire's prune (`../retention.ts`); the CLI prints them through its own io. */
+      /** Raw retention lines this call reported (the sweep of what a killed write left, and the retire's prune; `../retention.ts`); the CLI prints them through its own io. */
       warnings: string[];
     };
 
@@ -178,18 +179,19 @@ function readCurrentSettings(settingsPath: string, missingWayOut: string): Curre
 
 export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   const settingsPath = resolveSettingsPath(opts);
-  // Raw retention lines from the retire's prune, for the result; the CLI
-  // caller prints them through its own io (never to the process stderr).
+  // Raw retention lines this call reports (`../retention.ts`), for the result;
+  // the CLI caller prints them through its own io (never to the process stderr).
   const warnings: string[] = [];
+  const warn = (m: string): void => {
+    warnings.push(m);
+    opts.onWarning?.(m);
+  };
   const retire = (snapPath: string, restoredCount: number): string =>
     retireApplied(
       snapPath,
       settingsPath,
       restoredCount,
-      (m) => {
-        warnings.push(m);
-        opts.onWarning?.(m);
-      },
+      warn,
       // Judged by the retired file, not by the snapshot read above: a merged disable may have replaced it.
       (retired) => {
         const onDisk = readSnapshot(retired);
@@ -202,6 +204,12 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   // Reads and writes go to the file itself, so a settings.json that is a
   // symlink stays one; the snapshots of either spelling are found by the listing.
   const entry = resolveSettingsEntry(settingsPath);
+  // A write a signal ended between its temp file and its rename left that temp
+  // file beside the file it was writing, holding what that write carried: the
+  // settings file, its dated backups and its snapshots all carry MCP env
+  // values. Remove the ones of a process that is gone, whatever else this call
+  // finds (`../retention.ts`). Best effort: a problem is one warning line.
+  sweepStaleTempFiles([entry, settingsPath], { warn });
 
   const found = listLiveSnapshots(settingsPath);
   if (!found.ok) {
