@@ -40,6 +40,7 @@ import {
   type GateDisableSnapshot,
   groupCommands,
   isReadOnlyWriteError,
+  keepSnapshotLive,
   listLiveSnapshots,
   type LiveSnapshot,
   missingLabel,
@@ -52,6 +53,7 @@ import {
   retireSnapshot,
   settingsFlag,
   settingsHooksRefusal,
+  settingsLack,
   settingsOwnEntry,
   sha256Hex,
   SNAPSHOT_VERSION,
@@ -356,7 +358,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
         ? path.join(path.dirname(entry), path.basename(target.path))
         : target.path;
   const retired = retireSpent(spent, settingsPath, warn);
-  // A refused write disabled nothing, so the snapshots just retired are live again.
+  // A failed write disabled nothing, so the snapshots just retired are live again.
   const unretire = (): void => retired.forEach((to, i) => unretireSnapshot(spent[i]!.path, to));
   // The snapshots still live after that retire, for a refusal that names the ones beside the file.
   const stillLive = found.live.filter((l) => !spent.includes(l));
@@ -366,6 +368,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   try {
     atomicWriteFile(backup, parsed.raw);
   } catch (err) {
+    unretire();
     throw readOnlyTargetError(settingsPath, own, entry, matcherPattern, stillLive, err, `${settingsPath} was not changed.`) ?? err;
   }
 
@@ -435,7 +438,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
       priorSnapshot === undefined ? newFile(snapPath) : { baseline: liveBaseline(snapPath, priorSnapshot) },
     );
   } catch (err) {
-    if (err instanceof LiveFileChangedError) unretire();
+    unretire();
     throw (
       readOnlyTargetError(
         settingsPath,
@@ -455,7 +458,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
     // A refusal leaves no snapshot of a removal that did not happen. This call's
     // own file goes first, so that a retired one can have its name back.
     if (refused && freshSnapshot) removeOwnFile(written);
-    if (refused) unretire();
+    unretire();
     if (relocated || priorSnapshot !== undefined) {
       // The merged snapshot now describes a removal that never happened to
       // the file. Put the live snapshot back to what it was (a relocated
@@ -494,6 +497,20 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
       ) ?? err
     );
   }
+
+  // An enable that ran meanwhile may have retired the snapshot before the write above took the groups out.
+  keepSnapshotLive(
+    snapPath,
+    snapshotBody,
+    {},
+    () => settingsLack(entry, { ...snapshot, removed: stepped }, false),
+    (reason) =>
+      new GateDisableError(
+        `removed ${removed.length} hook group(s) from ${settingsPath}, but a \`gate enable\` retired the snapshot ` +
+          `${snapPath} meanwhile and it cannot be written back (${reason}). Put the groups back by hand from ` +
+          `${backup}, the file as it was before this disable.`,
+      ),
+  );
 
   // The earlier snapshot's groups now live in the one beside the file; retire it
   // under a name that says so, never as restored.

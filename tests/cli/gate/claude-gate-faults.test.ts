@@ -13,19 +13,33 @@ import { liveSnapshotNames, retiredSnapshotNames, supersededSnapshotNames } from
 // that write fail, the way a full disk or a killed process would, and the
 // recorded order pins backup -> snapshot -> settings.json. Every retire
 // (the rename to *.restored.json) is reported to `fault.onRetire` the same
-// way, so a rename refused by the filesystem can be simulated.
+// way, so a rename refused by the filesystem can be simulated. The other
+// hooks mark where another process's steps can land: after a write
+// (`onWritten`), after the listing of the live snapshots (`onList`) and
+// between an enable's rename and its check (`onRetired`).
 const fault = vi.hoisted(() => ({
   onWrite: null as null | ((filePath: string, content: string) => void),
+  onWritten: null as null | ((filePath: string) => void),
+  onList: null as null | (() => void),
   onRetire: null as null | ((snapPath: string) => void),
+  onRetired: null as null | ((snapPath: string, retiredPath: string) => void),
 }));
 
 vi.mock("../../../src/cli/gate/snapshot.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/cli/gate/snapshot.js")>();
   return {
     ...actual,
-    retireSnapshot: (snapPath: string, warn: (message: string) => void) => {
+    listLiveSnapshots: (settingsPath: string) => {
+      const found = actual.listLiveSnapshots(settingsPath);
+      fault.onList?.();
+      return found;
+    },
+    retireSnapshot: (snapPath: string, warn: (message: string) => void, afterRename?: (retired: string) => void) => {
       fault.onRetire?.(snapPath);
-      return actual.retireSnapshot(snapPath, warn);
+      return actual.retireSnapshot(snapPath, warn, afterRename && ((retired) => {
+        fault.onRetired?.(snapPath, retired);
+        afterRename(retired);
+      }));
     },
     supersedeSnapshot: (snapPath: string, warn: (message: string) => void) => {
       fault.onRetire?.(snapPath);
@@ -47,7 +61,9 @@ vi.mock("../../../src/io/atomic-write.js", async (importOriginal) => {
     ...actual,
     atomicWriteFile: (filePath: string, content: string, ...rest: unknown[]) => {
       fault.onWrite?.(filePath, content);
-      return (actual.atomicWriteFile as (...a: unknown[]) => void)(filePath, content, ...rest);
+      const written = (actual.atomicWriteFile as (...a: unknown[]) => unknown)(filePath, content, ...rest);
+      fault.onWritten?.(filePath);
+      return written;
     },
   };
 });
@@ -95,7 +111,10 @@ beforeEach(() => {
 
 afterEach(() => {
   fault.onWrite = null;
+  fault.onWritten = null;
+  fault.onList = null;
   fault.onRetire = null;
+  fault.onRetired = null;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -561,7 +580,8 @@ describe("a refused write behind a settings link in another directory: which way
     const [spent] = liveSnapshotNames(bPath);
     backupRefused();
     const message = refusal();
-    expect(retiredSnapshotNames(bPath)).toEqual([(spent ?? "").replace(/\.json$/, ".restored.json")]);
+    // The failed disable gives the spent snapshot its name back; it holds nothing the copy would lose.
+    expect(liveSnapshotNames(bPath)).toEqual([spent]);
     expect(message).not.toContain(spent ?? "?");
     expect(message).toContain(`(\`cp ${bPath} ${aPath}.copy && mv ${aPath}.copy ${aPath}\`)`);
   });
@@ -837,5 +857,220 @@ describe("gateDisable: another run writes between this run's read and its write"
       `${settingsPath} changed since harness read it; nothing was written to it, run the command again\n`,
     );
     expect(stdout).toBe("");
+  });
+});
+
+describe("gateDisable and gateEnable of one file at the same time", () => {
+  const read = (file: string): string => fs.readFileSync(file, "utf8");
+  const livePaths = (): string[] => liveSnapshotNames(settingsPath).map((n) => path.join(tmp, n));
+  /** Runs `other` once, at the disable's write of settings.json, before it or after it. */
+  function atLiveWrite(when: "onWrite" | "onWritten", other: () => void): void {
+    fault[when] = (p) => {
+      if (kindOf(p) !== "settings") return;
+      fault[when] = null;
+      other();
+    };
+  }
+  /** What an enable's retire does to the name, without the rest of it. */
+  const retireByName = (): void => {
+    const [live] = livePaths();
+    fs.renameSync(live ?? "", (live ?? "").replace(/\.json$/, ".restored.json"));
+  };
+
+  it.each([
+    ["a fresh snapshot, retired by an enable that found nothing to restore", false],
+    ["a merged snapshot, gone before the write", true],
+  ])("the disable writes its snapshot back: %s", (_name, merged) => {
+    const original = read(settingsPath);
+    if (merged) gateDisable({ settingsPath, matcher: "Task", now: T1 });
+    atLiveWrite("onWrite", merged ? retireByName : () => void gateEnable({ settingsPath }));
+
+    const r = gateDisable({ settingsPath, matcher: "Bash", now: T2 });
+
+    expect(livePaths()).toEqual([r.mode === "remove" ? r.snapshotPath : ""]);
+    gateEnable({ settingsPath });
+    expect(read(settingsPath)).toBe(original);
+  });
+
+  it("the disable writes nothing back when the enable restored the hooks after its write", () => {
+    const original = read(settingsPath);
+    atLiveWrite("onWritten", () => void gateEnable({ settingsPath }));
+
+    gateDisable({ settingsPath, matcher: "Bash", now: T1 });
+
+    expect(read(settingsPath)).toBe(original);
+    expect(livePaths()).toEqual([]);
+  });
+
+  it.each([
+    ["cannot be parsed", "{"],
+    ["holds another hook under the matcher", JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "other" }] }] } })],
+  ])("the disable keeps its snapshot when the file it reads back %s", (_name, body) => {
+    atLiveWrite("onWritten", () => {
+      retireByName();
+      fs.writeFileSync(settingsPath, body);
+    });
+
+    const r = gateDisable({ settingsPath, matcher: "Bash", now: T1 });
+
+    expect(livePaths()).toEqual([r.mode === "remove" ? r.snapshotPath : ""]);
+  });
+
+  it("a file that took the snapshot's name before the write-back stays, and the disable succeeds", () => {
+    atLiveWrite("onWritten", () => {
+      const [live] = livePaths();
+      retireByName();
+      fault.onWrite = () => {
+        fault.onWrite = null;
+        fs.writeFileSync(live ?? "", "another run's snapshot\n");
+      };
+    });
+
+    expect(gateDisable({ settingsPath, matcher: "Bash", now: T1 }).mode).toBe("remove");
+
+    expect(livePaths().map(read)).toEqual(["another run's snapshot\n"]);
+  });
+
+  it("a write-back that fails is reported with the backup to restore by hand", () => {
+    atLiveWrite("onWritten", () => {
+      retireByName();
+      fault.onWrite = () => {
+        throw new Error("disk full");
+      };
+    });
+
+    expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T1 })).toThrow(
+      expect.objectContaining({
+        name: "GateDisableError",
+        message: expect.stringMatching(/cannot be written back \(disk full\)\. Put the groups back by hand from .*\.bak\./) as string,
+      }),
+    );
+  });
+
+  it.each(["backup", "snapshot", "settings"] as const)(
+    "a disable whose %s write fails gives a snapshot it had retired its name back",
+    (kind) => {
+      const original = read(settingsPath);
+      gateDisable({ settingsPath, matcher: "Task", now: T1 });
+      const [spent] = livePaths();
+      const body = read(spent ?? "");
+      fs.writeFileSync(settingsPath, original);
+      fault.onWrite = (p) => {
+        if (kindOf(p) === kind) throw new Error("disk full");
+      };
+
+      expect(() => gateDisable({ settingsPath, matcher: "Bash", now: T2 })).toThrow("disk full");
+
+      expect(livePaths()).toContain(spent);
+      expect(read(spent ?? "")).toBe(body);
+    },
+  );
+
+  // The disable has written its snapshot and not yet the file when the enable
+  // reads them; its live write lands between the enable's rename and check.
+  const handEdited = (original: string): string => `${JSON.stringify({ ...(JSON.parse(original) as object), model: "x" })}\n`;
+  it.each([
+    ["the file is the pre-disable one", (original: string) => original, "needed no write"],
+    ["every group is there in an edited file", handEdited, "needed no write"],
+    ["it restored the groups itself", (_original: string, off: string) => off, "restored 2 hook group(s)"],
+  ])("the enable gives the name back and fails when hooks are off after its rename: %s", (_name, atRead, done) => {
+    const original = read(settingsPath);
+    gateDisable({ settingsPath, matcher: "Write|Edit", now: T1 });
+    gateDisable({ settingsPath, matcher: "Bash", now: T2 });
+    const off = read(settingsPath);
+    const [snap] = livePaths();
+    const body = read(snap ?? "");
+    const backups = fs.readdirSync(tmp).filter((n) => n.includes(".bak."));
+    // Five newer backups put the snapshot's own past what retention keeps.
+    for (let day = 1; day <= 5; day++) fs.writeFileSync(`${settingsPath}.bak.2026-02-0${day}T00-00-00.000Z`, "newer");
+    fs.writeFileSync(settingsPath, atRead(original, off));
+    fault.onRetired = () => fs.writeFileSync(settingsPath, off);
+
+    expect(() => gateEnable({ settingsPath })).toThrow(
+      expect.objectContaining({
+        name: "GateEnableError",
+        message: expect.stringMatching(
+          new RegExp(`${done.replace(/[()]/g, "\\$&")}.*a \`gate disable\` ran meanwhile.*is live again: run \`harness gate enable --settings .*\` again`),
+        ) as string,
+      }),
+    );
+
+    expect(livePaths()).toEqual([snap]);
+    expect(read(snap ?? "")).toBe(body);
+    expect(fs.readdirSync(tmp)).toEqual(expect.arrayContaining(backups));
+    fault.onRetired = null;
+    gateEnable({ settingsPath });
+    expect(read(settingsPath)).toBe(original);
+  });
+
+  it("the enable judges by the retired file: a disable merged into the snapshot after the enable read it", () => {
+    gateDisable({ settingsPath, matcher: "Write|Edit", now: T1 });
+    fault.onList = () => {
+      fault.onList = null;
+      gateDisable({ settingsPath, matcher: "Bash", now: T2 });
+    };
+
+    expect(() => gateEnable({ settingsPath, force: true })).toThrow(/run `harness gate enable --force --settings .*` again/);
+
+    expect(livePaths()).toHaveLength(1);
+    gateEnable({ settingsPath, force: true });
+    // Every group is back; a forced restore of a merged snapshot may order them differently.
+    expect(matchers().sort()).toEqual(["Bash", "Task", "Write|Edit"]);
+  });
+
+  it.each([
+    ["another file has the name", (_live: string, _retired: string) => "another run's snapshot\n", "could not be given its name"],
+    ["the disable has written the same snapshot there", (_live: string, retired: string) => read(retired), "is live again"],
+  ])("the enable says where the hooks are when %s", (_name, atName, said) => {
+    gateDisable({ settingsPath, matcher: "Bash", now: T1 });
+    const off = read(settingsPath);
+    gateEnable({ settingsPath });
+    const [applied] = retiredSnapshotNames(settingsPath).map((n) => path.join(tmp, n));
+    const snap = (applied ?? "").replace(".restored.json", ".json");
+    fs.renameSync(applied ?? "", snap);
+    let put = "";
+    fault.onRetired = (live, retired) => {
+      fs.writeFileSync(settingsPath, off);
+      put = atName(live, retired);
+      fs.writeFileSync(live, put);
+    };
+
+    let message = "";
+    try {
+      gateEnable({ settingsPath });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain(said);
+    expect(message).toContain(snap);
+    expect(read(snap)).toBe(put);
+    if (said === "could not be given its name") expect(message).toContain(`${applied ?? ""} holds the hooks`);
+  });
+
+  it("the enable keeps the name live when the retired file cannot be read back", () => {
+    gateDisable({ settingsPath, matcher: "Bash", now: T1 });
+    const [snap] = livePaths();
+    fault.onRetired = (_live, retired) => fs.writeFileSync(retired, "{");
+
+    expect(() => gateEnable({ settingsPath })).toThrow(/ran meanwhile/);
+
+    expect(livePaths()).toEqual([snap]);
+  });
+
+  it("`harness gate enable` exits 1 with that message", async () => {
+    gateDisable({ settingsPath, matcher: "Bash", now: T1 });
+    const off = read(settingsPath);
+    fault.onRetired = () => fs.writeFileSync(settingsPath, off);
+    let stderr = "";
+
+    const code = await run({
+      argv: ["gate", "enable", "--settings", settingsPath],
+      stdout: () => {},
+      stderr: (s) => (stderr += s),
+    });
+
+    expect(code).toBe(EX_FAIL);
+    expect(stderr).toMatch(/a `gate disable` ran meanwhile.*run `harness gate enable --settings .*` again/);
   });
 });

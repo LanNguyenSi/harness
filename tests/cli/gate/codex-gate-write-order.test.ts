@@ -12,7 +12,31 @@ import { parseManifest } from "../../../src/schema/index.js";
 
 // The write order of a Codex disable (backup, snapshot, config) and the
 // snapshot rollback after a failed config write are observed through the
-// atomic writer, which this file wraps; everything else runs for real.
+// atomic writer, which this file wraps; the listing of the live snapshots and
+// the step between an enable's rename and its check are wrapped too, to put
+// another run's steps there. Everything else runs for real.
+const fault = vi.hoisted(() => ({
+  onList: null as null | (() => void),
+  onRetired: null as null | ((snapPath: string, retiredPath: string) => void),
+}));
+vi.mock("../../../src/cli/gate/codex-snapshot.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../../src/cli/gate/codex-snapshot.js")>();
+  return {
+    ...real,
+    readLiveCodexSnapshots: (...args: Parameters<typeof real.readLiveCodexSnapshots>) => {
+      const found = real.readLiveCodexSnapshots(...args);
+      fault.onList?.();
+      return found;
+    },
+    retireCodexSnapshot: (...args: Parameters<typeof real.retireCodexSnapshot>) => {
+      const [snapPath, why, makeError, warn, context, keep, afterRename] = args;
+      return real.retireCodexSnapshot(snapPath, why, makeError, warn, context, keep, afterRename && ((retired) => {
+        fault.onRetired?.(snapPath, retired);
+        afterRename(retired);
+      }));
+    },
+  };
+});
 vi.mock("../../../src/io/atomic-write.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../../src/io/atomic-write.js")>();
   return { ...real, atomicWriteFile: vi.fn(real.atomicWriteFile) };
@@ -22,6 +46,7 @@ let tmp: string;
 let configPath: string;
 let writes: string[];
 let failOn: (filePath: string, nth: number) => Error | null;
+let onWritten: null | ((filePath: string) => void);
 let realWrite: typeof atomicWriteFile;
 
 const at = (hour: number): Date => new Date(`2026-10-02T${String(hour).padStart(2, "0")}:00:00.000Z`);
@@ -50,18 +75,23 @@ beforeEach(async () => {
   writes = [];
   const counts = new Map<string, number>();
   failOn = () => null;
+  onWritten = null;
   vi.mocked(atomicWriteFile).mockImplementation((filePath, content, options) => {
     writes.push(filePath);
     const nth = (counts.get(filePath) ?? 0) + 1;
     counts.set(filePath, nth);
     const failure = failOn(filePath, nth);
     if (failure !== null) throw failure;
-    return realWrite(filePath, content, options);
+    const written = realWrite(filePath, content, options);
+    onWritten?.(filePath);
+    return written;
   });
 });
 
 afterEach(() => {
   vi.mocked(atomicWriteFile).mockReset();
+  fault.onList = null;
+  fault.onRetired = null;
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -291,5 +321,194 @@ describe("codex gate disable: another run writes between this run's read and its
 
     codexGateEnable({ configPath });
     expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
+  });
+});
+
+describe("codex gate disable and enable of one config at the same time", () => {
+  const read = (file: string): string => fs.readFileSync(file, "utf8");
+  const isSnapshot = (p: string): boolean => path.basename(p).startsWith("harness.gate-disable-codex.");
+  /** What an enable's retire does to the name, without the rest of it. */
+  const retireByName = (): void => {
+    const [live = ""] = listCodexSnapshots(tmp);
+    fs.renameSync(live, live.replace(/\.json$/, ".restored.json"));
+  };
+  /** Runs `other` once, before the disable writes the config. */
+  function beforeLiveWrite(other: () => void): void {
+    failOn = (filePath) => {
+      if (filePath === configPath) {
+        failOn = () => null;
+        other();
+      }
+      return null;
+    };
+  }
+  /** Runs `other` once, after the disable wrote the config. */
+  function afterLiveWrite(other: () => void): void {
+    onWritten = (filePath) => {
+      if (filePath !== configPath) return;
+      onWritten = null;
+      other();
+    };
+  }
+
+  it.each([
+    ["a fresh snapshot, retired by an enable that found nothing to restore", false],
+    ["a merged snapshot, gone before the write", true],
+  ])("the disable writes its snapshot back: %s", (_name, merged) => {
+    const installed = read(configPath);
+    if (merged) disable("apply_patch", 1);
+    beforeLiveWrite(merged ? retireByName : () => void codexGateEnable({ configPath, now: at(3) }));
+
+    const { snapshotPath } = disable("Bash", 2);
+
+    expect(listCodexSnapshots(tmp)).toEqual([snapshotPath]);
+    codexGateEnable({ configPath, now: at(4) });
+    expect(read(configPath)).toBe(installed);
+  });
+
+  it("the disable writes nothing back when the enable restored the hooks after its write", () => {
+    const installed = read(configPath);
+    afterLiveWrite(() => void codexGateEnable({ configPath, now: at(3) }));
+
+    disable("Bash", 1);
+
+    expect(read(configPath)).toBe(installed);
+    expect(listCodexSnapshots(tmp)).toEqual([]);
+  });
+
+  it("the disable keeps its snapshot when the config cannot be read back", () => {
+    afterLiveWrite(() => {
+      retireByName();
+      fs.writeFileSync(configPath, "# BEGIN harness-managed codex hooks\n");
+    });
+
+    const { snapshotPath } = disable("Bash", 1);
+
+    expect(listCodexSnapshots(tmp)).toEqual([snapshotPath]);
+  });
+
+  it("a write-back that fails is reported with the backup to restore by hand", () => {
+    afterLiveWrite(() => {
+      retireByName();
+      failOn = () => new Error("disk full");
+    });
+
+    expect(() => disable("Bash", 1)).toThrow(
+      expect.objectContaining({
+        name: "GateDisableError",
+        message: expect.stringMatching(/cannot be written back \(disk full\)\. Put the hooks back by hand from .*\.bak\./) as string,
+      }),
+    );
+  });
+
+  it("a refused disable gives a snapshot it had retired its name back, though its own used the same one", () => {
+    const installed = read(configPath);
+    const name = disable("apply_patch", 1).snapshotPath;
+    const body = read(name);
+    fs.writeFileSync(configPath, installed);
+    beforeLiveWrite(() => fs.writeFileSync(configPath, "other\n"));
+
+    expect(() => disable("Bash", 1)).toThrow(/changed since harness read it/);
+
+    expect(listCodexSnapshots(tmp)).toEqual([name]);
+    expect(read(name)).toBe(body);
+  });
+
+  it.each([
+    ["backup", (p: string) => p.includes(".bak.")],
+    ["snapshot", isSnapshot],
+    ["config", (p: string) => p === configPath],
+  ] as const)("a disable whose %s write fails gives a snapshot it had retired its name back", (_name, matches) => {
+    const installed = read(configPath);
+    const spent = disable("apply_patch", 1).snapshotPath;
+    const body = read(spent);
+    fs.writeFileSync(configPath, installed);
+    failOn = (filePath) => (matches(filePath) ? new Error("disk full") : null);
+
+    expect(() => disable("Bash", 2)).toThrow("disk full");
+
+    expect(listCodexSnapshots(tmp)).toContain(spent);
+    expect(read(spent)).toBe(body);
+  });
+
+  // The disable has written its snapshot and not yet the config when the enable
+  // reads them; its live write lands between the enable's rename and check.
+  it.each([
+    ["the config is the pre-disable one", (installed: string) => installed, "needed no write"],
+    ["every unit is on in an edited config", (installed: string) => `${installed}\n# edited\n`, "needed no write"],
+    ["it restored the units itself", (_installed: string, off: string) => off, "restored 2 hook unit(s)"],
+  ])("the enable gives the name back and fails when hooks are off after its rename: %s", (_name, atRead, done) => {
+    const installed = read(configPath);
+    disable("apply_patch", 1);
+    const snap = disable("Bash", 2).snapshotPath;
+    const off = read(configPath);
+    const body = read(snap);
+    const backups = fs.readdirSync(tmp).filter((n) => n.includes(".bak."));
+    // Five newer backups put the snapshot's own past what retention keeps.
+    for (let day = 3; day <= 7; day++) fs.writeFileSync(`${configPath}.bak.2026-11-0${day}T00-00-00.000Z`, "newer");
+    fs.writeFileSync(configPath, atRead(installed, off));
+    fault.onRetired = () => fs.writeFileSync(configPath, off);
+
+    expect(() => codexGateEnable({ configPath, now: at(3) })).toThrow(
+      expect.objectContaining({
+        name: "GateEnableError",
+        message: expect.stringMatching(
+          new RegExp(
+            `${done.replace(/[()]/g, "\\$&")}.*a \`gate disable\` ran meanwhile.*is live again: run \`harness gate enable --runtime codex --config .*\` again`,
+          ),
+        ) as string,
+      }),
+    );
+
+    expect(listCodexSnapshots(tmp)).toEqual([snap]);
+    expect(read(snap)).toBe(body);
+    expect(fs.readdirSync(tmp)).toEqual(expect.arrayContaining(backups));
+    fault.onRetired = null;
+    codexGateEnable({ configPath, now: at(4) });
+    expect(read(configPath)).toBe(installed);
+  });
+
+  it("the enable judges by the retired file: a disable merged into the snapshot after the enable read it", () => {
+    const installed = read(configPath);
+    disable("apply_patch", 1);
+    fault.onList = () => {
+      fault.onList = null;
+      disable("Bash", 2);
+    };
+
+    expect(() => codexGateEnable({ configPath, force: true, now: at(3) })).toThrow(
+      /run `harness gate enable --runtime codex --force --config .*` again/,
+    );
+
+    expect(listCodexSnapshots(tmp)).toHaveLength(1);
+    codexGateEnable({ configPath, force: true, now: at(4) });
+    expect(read(configPath)).toBe(installed);
+  });
+
+  it("the enable names the retired file when another file has the snapshot's name", () => {
+    const snap = disable("Bash", 1).snapshotPath;
+    const off = read(configPath);
+    fault.onRetired = (live) => {
+      fs.writeFileSync(configPath, off);
+      fs.writeFileSync(live, "another run's snapshot\n");
+    };
+
+    expect(() => codexGateEnable({ configPath, now: at(2) })).toThrow(
+      `${snap.replace(/\.json$/, ".restored.json")} holds the hooks`,
+    );
+
+    expect(read(snap)).toBe("another run's snapshot\n");
+  });
+
+  it.each([
+    ["the retired file", (retired: string) => fs.writeFileSync(retired, "{")],
+    ["the config", (_retired: string) => fs.writeFileSync(configPath, "# BEGIN harness-managed codex hooks\n")],
+  ])("the enable keeps the name live when %s cannot be read back", (_name, spoil) => {
+    const snap = disable("Bash", 1).snapshotPath;
+    fault.onRetired = (_live, retired) => spoil(retired);
+
+    expect(() => codexGateEnable({ configPath, now: at(2) })).toThrow(/ran meanwhile/);
+
+    expect(listCodexSnapshots(tmp)).toEqual([snap]);
   });
 });

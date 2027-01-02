@@ -30,7 +30,9 @@ import { liveBaseline } from "../apply/live-file.js";
 import {
   changedLabel,
   claudeEnableRefusal,
+  disableRanMeanwhileText,
   type ForeignSnapshot,
+  giveNameBack,
   groupLabel,
   isReadOnlyWriteError,
   listLiveSnapshots,
@@ -40,10 +42,12 @@ import {
   planRestore,
   readOnlyLinkTargetText,
   readOnlyWritablePlace,
+  readSnapshot,
   resolveSettingsEntry,
   restoredSettingsText,
   retireSnapshot,
   settingsFlag,
+  settingsLack,
   settingsOwnEntry,
   sha256Hex,
 } from "./snapshot.js";
@@ -178,10 +182,22 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
   // caller prints them through its own io (never to the process stderr).
   const warnings: string[] = [];
   const retire = (snapPath: string, restoredCount: number): string =>
-    retireApplied(snapPath, settingsPath, restoredCount, (m) => {
-      warnings.push(m);
-      opts.onWarning?.(m);
-    });
+    retireApplied(
+      snapPath,
+      settingsPath,
+      restoredCount,
+      (m) => {
+        warnings.push(m);
+        opts.onWarning?.(m);
+      },
+      // Judged by the retired file, not by the snapshot read above: a merged disable may have replaced it.
+      (retired) => {
+        const onDisk = readSnapshot(retired);
+        return !onDisk.ok || settingsLack(entry, onDisk.snapshot, opts.force === true);
+      },
+      // The command to run again. With --force this time when it had it this time: the file may need it again.
+      `harness gate enable${opts.force ? " --force" : ""} ${settingsFlag(settingsPath)}`,
+    );
 
   // Reads and writes go to the file itself, so a settings.json that is a
   // symlink stays one; the snapshots of either spelling are found by the listing.
@@ -315,19 +331,31 @@ export function gateEnable(opts: GateEnableOptions = {}): GateEnableResult {
  * snapshot left live is harmless (the next enable finds its groups back and
  * retires it), but the operator must know it is still there. `warn` receives
  * the retention problems the retire's prune reports, for the caller's result.
+ * When `stillOff` finds groups of the retired snapshot missing after the
+ * rename (a disable ran meanwhile), the snapshot gets its name back, nothing
+ * is pruned and the call fails.
  */
 function retireApplied(
   snapPath: string,
   settingsPath: string,
   restoredCount: number,
   warn: (message: string) => void,
+  stillOff: (retired: string) => boolean,
+  again: string,
 ): string {
+  const done =
+    restoredCount > 0 ? `restored ${restoredCount} hook group(s) into ${settingsPath}` : `${settingsPath} needed no write`;
   try {
-    return retireSnapshot(snapPath, warn);
+    return retireSnapshot(snapPath, warn, (retired) => {
+      if (!stillOff(retired)) return;
+      throw new GateEnableError(
+        disableRanMeanwhileText(done, snapPath, retired, giveNameBack(snapPath, retired), again),
+      );
+    });
   } catch (err) {
+    if (err instanceof GateEnableError) throw err;
     throw new GateEnableError(
-      `${restoredCount > 0 ? `restored ${restoredCount} hook group(s) into ${settingsPath}` : `${settingsPath} needed no write`}, ` +
-        `but cannot retire the snapshot ${snapPath} (${(err as Error).message}). Move it out of the directory by ` +
+      `${done}, but cannot retire the snapshot ${snapPath} (${(err as Error).message}). Move it out of the directory by ` +
         `hand (or rename it to *.restored.json) so it is never applied again.`,
     );
   }

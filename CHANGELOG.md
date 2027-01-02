@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A `harness gate disable` and a `harness gate enable` of the same file that ran at the same time could leave the hooks off with no live snapshot, so that `gate enable` had nothing to restore (both runtimes). Each side now checks after its second step: the disable writes its snapshot back when an enable retired it and the hooks are still out, and the enable gives the snapshot its name back, exits `1` and says to run it again when hooks of that snapshot are still off. The enable prunes older backups only after that check. A disable whose backup, snapshot or live write fails for any reason, not only for a file that changed, now gives a spent snapshot it had retired its name back. This is not a lock: a process killed between its write and its check can still leave that state. (#853)
+
 ## [2.10.0] - 2027-01-02
 
 ### Changed

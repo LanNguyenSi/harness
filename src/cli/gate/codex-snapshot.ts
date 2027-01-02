@@ -28,6 +28,7 @@ import {
   type CodexManagedHookUnit,
   defaultCodexConfigPath,
   latestCodexInstallBackup,
+  readCodexManagedHookUnits,
   resolveConfigSymlink,
 } from "../apply/install-codex-config.js";
 import { kernelEntry, linkChain } from "./link-chain.js";
@@ -223,7 +224,8 @@ export interface CodexRetiredSnapshot {
  * stamp's age. `warn` receives one raw line per retention problem found
  * after the rename: the caller's own sink (the CLI prints it through its io,
  * a library caller may collect or drop it); `../retention.ts` keeps its
- * default sink only for its own direct callers. */
+ * default sink only for its own direct callers. `afterRename` runs between the
+ * rename and the retention: a throw from it skips the retention. */
 export function retireCodexSnapshot(
   snapPath: string,
   why: CodexSnapshotRetirement,
@@ -231,6 +233,7 @@ export function retireCodexSnapshot(
   warn: (message: string) => void,
   context = "",
   keep: readonly string[] = [],
+  afterRename?: (retired: string) => void,
 ): string {
   const to = retiredCodexSnapshotPath(snapPath, why);
   try {
@@ -241,6 +244,7 @@ export function retireCodexSnapshot(
         "directory by hand so it is never applied again, then run the command again.",
     );
   }
+  afterRename?.(to);
   pruneAfterRetire(to, keep, warn);
   return to;
 }
@@ -387,6 +391,24 @@ export function spentCodexSnapshot(
     return { retire: missing.length === 0 ? { why: "superseded" } : null, missing };
   }
   return { retire: null, missing: [] };
+}
+
+/** Whether a unit of `wanted` is not enabled in the block: off, or not there. */
+export function codexUnitsOff(
+  units: ReadonlyArray<{ id: string; disabled: boolean }> | null,
+  wanted: readonly CodexDisabledUnit[],
+): boolean {
+  return wanted.some((w) => !(units ?? []).some((u) => u.id === w.id && !u.disabled));
+}
+
+/** `codexUnitsOff` against the config as it is now; one that cannot be read counts as lacking them. */
+export function codexConfigLacks(configPath: string, wanted: readonly CodexDisabledUnit[]): boolean {
+  try {
+    const block = readCodexManagedHookUnits(fs.readFileSync(configPath, "utf8"), configPath);
+    return codexUnitsOff(block?.units ?? null, wanted);
+  } catch {
+    return true;
+  }
 }
 
 /** The Codex snapshots beside a config that are still live (not retired). */
