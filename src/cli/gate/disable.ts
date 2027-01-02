@@ -30,8 +30,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { atomicWriteFile } from "../../io/atomic-write.js";
-import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
+import { assertUnchanged, atomicWriteFile, removeOwnFile, type WrittenFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError, newFile } from "../apply/live-file.js";
 import { shellQuote } from "../shell-quote.js";
 import {
   backupPath,
@@ -418,14 +418,22 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
   // is the operator's reversibility insurance, so we don't want to be
   // left in a "settings.json mutated but snapshot missing" state if the
   // process dies between the two writes.
-  const priorSnapshot = target === undefined || relocated ? undefined : fs.readFileSync(target.path);
+  // The bytes the merge above was built from, not a second read of the file.
+  const priorSnapshot = target === undefined || relocated ? undefined : target.bytes;
   // Written by this call alone: nothing earlier to put back if the settings write fails.
   const freshSnapshot = !relocated && priorSnapshot === undefined;
   const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
+  let written: WrittenFile;
   try {
+    // The copy below is built from the earlier snapshot, which must still be there.
+    if (relocated && target !== undefined) assertUnchanged(target.path, liveBaseline(target.path, target.bytes));
     // The joined snapshot must still be the one read; a new one (fresh, or the
     // relocated copy) must not be there yet: a parallel disable takes the same name.
-    atomicWriteFile(snapPath, snapshotBody, { baseline: liveBaseline(snapPath, priorSnapshot ?? "absent") });
+    written = atomicWriteFile(
+      snapPath,
+      snapshotBody,
+      priorSnapshot === undefined ? newFile(snapPath) : { baseline: liveBaseline(snapPath, priorSnapshot) },
+    );
   } catch (err) {
     if (err instanceof LiveFileChangedError) unretire();
     throw (
@@ -444,9 +452,10 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
     atomicWriteFile(entry, newSettings, { baseline: liveBaseline(entry, parsed.bytes) });
   } catch (err) {
     const refused = err instanceof LiveFileChangedError;
+    // A refusal leaves no snapshot of a removal that did not happen. This call's
+    // own file goes first, so that a retired one can have its name back.
+    if (refused && freshSnapshot) removeOwnFile(written);
     if (refused) unretire();
-    // A refusal leaves no snapshot of a removal that did not happen.
-    if (refused && freshSnapshot) fs.rmSync(snapPath, { force: true });
     if (relocated || priorSnapshot !== undefined) {
       // The merged snapshot now describes a removal that never happened to
       // the file. Put the live snapshot back to what it was (a relocated
@@ -459,7 +468,7 @@ export function gateDisable(opts: GateDisableOptions = {}): GateDisableResult {
           atomicWriteFile(snapPath, priorSnapshot.toString("utf8"), {
             baseline: liveBaseline(snapPath, Buffer.from(snapshotBody)),
           });
-        } else fs.unlinkSync(snapPath);
+        } else removeOwnFile(written);
       } catch (rollbackErr) {
         if (rollbackErr instanceof LiveFileChangedError) throw err;
         throw new GateDisableError(

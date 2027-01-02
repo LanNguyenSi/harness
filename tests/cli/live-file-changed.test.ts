@@ -321,6 +321,38 @@ describe("a live file that changed since it was read is not overwritten", () => 
     expect(Object.keys(tree()).filter((k) => k.endsWith(".tmp"))).toEqual([]);
   });
 
+  // Two installs of one millisecond share the backup name.
+  it.each([
+    ["another install put its backup there afterwards", false],
+    ["another install's backup was there before", true],
+  ])("a refused codex install keeps the config backup when %s", (_name, before) => {
+    fs.writeFileSync(config, 'model = "gpt-5.5"\n');
+    const install = (hook: string): void => {
+      const generated = generateCodexConfig(
+        parseManifest({
+          version: 1,
+          hooks: [{ name: hook, event: "PreToolUse", match: "Bash", command: `harness pack hook ${hook}`, blocking: "hard", budget_ms: 5000 }],
+        }),
+      );
+      writeCodexConfigInstall(
+        planCodexConfigInstall({ configPath: config, generatedPath: "/gen/codex/config.toml", generatedContent: generated.content }),
+        { now: at(1) },
+      );
+    };
+    const backup = `${config}.harness-backup-2026-01-01T00-00-01-000Z`;
+    if (before) fs.writeFileSync(backup, "another run's backup\n");
+    fault.onWrite = (p) => {
+      if (p !== config) return;
+      fault.onWrite = null;
+      if (before) fs.writeFileSync(config, 'model = "other"\n');
+      else install("shell-guard");
+    };
+
+    expect(() => install("branch-protection")).toThrow(/changed since harness read it/);
+
+    expect(fs.readdirSync(tmp)).toContain(path.basename(backup));
+  });
+
   it("codex install keeps its config backup when the write fails for another reason", async () => {
     writeManifest();
     fs.writeFileSync(config, 'model = "gpt-5.5"\n');
@@ -331,6 +363,51 @@ describe("a live file that changed since it was read is not overwritten", () => 
       apply({ homeDir: home, runtime: "codex", installCodex: true, codexConfigPath: config, now: at(1) }),
     );
     expect(fs.readdirSync(tmp).filter((n) => n.startsWith("config.toml.harness-backup-"))).toHaveLength(1);
+  });
+
+  // No manifest: the record is what a second uninstall of the millisecond would collide on.
+  const record = (): string => path.join(home, "harness.uninstall.2026-01-01T00-00-01.000Z.json");
+  const uninstallNow = (): Promise<unknown> =>
+    uninstall({ homeDir: home, settingsPath: settings, apply: true, now: at(1), mcpExec: noSpawn });
+  /** Another run's file, put at `filePath` the way an atomic write does. */
+  const replace = (filePath: string, content: string): void => {
+    fs.writeFileSync(`${filePath}.other`, content);
+    fs.renameSync(`${filePath}.other`, filePath);
+  };
+
+  it("uninstall does not overwrite the record another run of the same millisecond wrote", async () => {
+    fs.writeFileSync(settings, HOOKS);
+    fs.writeFileSync(record(), "another run's record\n");
+
+    const err = await refusalOf(uninstallNow);
+
+    expect(err.message).toContain(`${record()} changed since harness read it`);
+    expect(fs.readFileSync(record(), "utf8")).toBe("another run's record\n");
+    expect(fs.readFileSync(settings, "utf8")).toBe(HOOKS);
+  });
+
+  it("a refused uninstall does not remove a record another run put at its name", async () => {
+    fs.writeFileSync(settings, HOOKS);
+    fault.onWrite = (p) => {
+      if (p !== settings) return;
+      replace(record(), "another run's record\n");
+      fs.writeFileSync(settings, "{}\n");
+    };
+
+    await refusalOf(uninstallNow);
+
+    expect(fs.readFileSync(record(), "utf8")).toBe("another run's record\n");
+  });
+
+  it("uninstall keeps its record when the settings write fails for another reason", async () => {
+    fs.writeFileSync(settings, HOOKS);
+    fault.onWrite = (p) => {
+      if (p === settings) throw new Error("the write failed");
+    };
+
+    await refusalOf(uninstallNow);
+
+    expect(fs.existsSync(record())).toBe(true);
   });
 
   it.each([

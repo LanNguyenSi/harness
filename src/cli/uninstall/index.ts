@@ -54,8 +54,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { atomicWriteFile } from "../../io/atomic-write.js";
-import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
+import { atomicWriteFile, removeOwnFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError, newFile } from "../apply/live-file.js";
 import { createPrivateCopy } from "../apply/target-backup.js";
 import {
   type ClaudeMcpExec,
@@ -920,11 +920,11 @@ function replaceSettings(
   atomicWriteFile(backup, parsed.raw);
   // Snapshot lands BEFORE the live rewrite (same ordering rationale as
   // `gate disable`: snapshot is the reversibility insurance).
-  atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`);
+  const record = atomicWriteFile(snapPath, `${JSON.stringify(snapshot, null, 2)}\n`, newFile(snapPath));
   try {
     atomicWriteFile(settingsPath, next, { baseline: liveBaseline(settingsPath, parsed.bytes) });
   } catch (err) {
-    if (err instanceof LiveFileChangedError) fs.rmSync(snapPath, { force: true });
+    if (err instanceof LiveFileChangedError) removeOwnFile(record);
     throw err;
   }
 }

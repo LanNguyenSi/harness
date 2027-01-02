@@ -9,9 +9,10 @@ import { escapeControlCharsForDisplay } from "../../io/display-text.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
 
 export class LiveFileChangedError extends HarnessExitError {
-  constructor(filePath: string) {
+  /** `left` says what stayed out of the file: a later step of one run cannot say "nothing". */
+  constructor(filePath: string, left = "nothing was written to it") {
     super(
-      `${escapeControlCharsForDisplay(filePath)} changed since harness read it; nothing was written to it, run the command again`,
+      `${escapeControlCharsForDisplay(filePath)} changed since harness read it; ${left}, run the command again`,
       EX_FAIL,
     );
     this.name = "LiveFileChangedError";
@@ -19,6 +20,11 @@ export class LiveFileChangedError extends HarnessExitError {
 }
 
 /** `state` is what the command read at `filePath`, the path it is about to write. */
-export function liveBaseline(filePath: string, state: FileState): ReadBaseline {
-  return { state, changed: () => new LiveFileChangedError(filePath) };
+export function liveBaseline(filePath: string, state: FileState, left?: string): ReadBaseline {
+  return { state, changed: () => new LiveFileChangedError(filePath, left) };
+}
+
+/** Write options for a record or snapshot that must be new: another run may take the same name. */
+export function newFile(filePath: string): { exclusive: () => LiveFileChangedError } {
+  return { exclusive: () => new LiveFileChangedError(filePath) };
 }

@@ -600,7 +600,8 @@ function migrateDeadSettingsMcpBlock(
   );
   if (removedNames.length === 0) return [];
   atomicWriteFile(o.claudeSettingsPath, `${JSON.stringify(settings, null, 2)}\n`, {
-    baseline: liveBaseline(o.claudeSettingsPath, bytes),
+    // The merge of this run may have written the file already.
+    baseline: liveBaseline(o.claudeSettingsPath, bytes, "the mcpServers cleanup wrote nothing to it"),
   });
   return removedNames;
 }

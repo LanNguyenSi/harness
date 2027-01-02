@@ -2734,10 +2734,11 @@ describe("interactive wizard: a runtime file that changed while the wizard held 
   // `write` counts the writes of the file: the wire-now merge is the first of
   // settings.json, the dead mcpServers cleanup the second.
   it.each([
-    ["the wire-now settings.json merge", "claude-code", "solo", ".claude/settings.json", 1],
-    ["the dead mcpServers cleanup", "claude-code", "team", ".claude/settings.json", 2],
-    ["the codex config install", "codex", "solo", ".codex/config.toml", 1],
-  ] as const)("%s refuses and ends the wizard with that one message", async (_name, runtime, profile, relative, write) => {
+    ["the wire-now settings.json merge", "claude-code", "solo", ".claude/settings.json", 1, "nothing was written to it"],
+    // The wizard's own merge has written the file by then.
+    ["the dead mcpServers cleanup", "claude-code", "team", ".claude/settings.json", 2, "the mcpServers cleanup wrote nothing to it"],
+    ["the codex config install", "codex", "solo", ".codex/config.toml", 1, "nothing was written to it"],
+  ] as const)("%s refuses and ends the wizard with that one message", async (_name, runtime, profile, relative, write, left) => {
     fs.mkdirSync(path.join(tmpHome, ".claude"));
     fs.mkdirSync(path.join(tmpHome, ".codex"));
     fs.writeFileSync(
@@ -2769,7 +2770,7 @@ describe("interactive wizard: a runtime file that changed while the wizard held 
 
     await expect(run).rejects.toMatchObject({
       exitCode: 1,
-      message: `${live} changed since harness read it; nothing was written to it, run the command again`,
+      message: `${live} changed since harness read it; ${left}, run the command again`,
     });
     expect(fs.readFileSync(live, "utf8")).toBe(other);
     expect(cap.stderr()).not.toMatch(/Failed to (wire|generate)/);

@@ -15,8 +15,8 @@ import {
   existingFileMode,
   readCodexManagedHookUnits,
 } from "../apply/install-codex-config.js";
-import { atomicWriteFile } from "../../io/atomic-write.js";
-import { liveBaseline, LiveFileChangedError } from "../apply/live-file.js";
+import { atomicWriteFile, removeOwnFile, type WrittenFile } from "../../io/atomic-write.js";
+import { liveBaseline, LiveFileChangedError, newFile } from "../apply/live-file.js";
 import { GateDisableError, type GateDisableCandidate } from "./disable.js";
 import {
   CODEX_NEUTRALISED_HOOKS,
@@ -251,17 +251,21 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
   // A merge changes the live snapshot before the config, so a failed config
   // write puts the snapshot back as it was: a merged snapshot over an
   // unchanged config would name units that are still enabled.
-  const priorBody = live === undefined ? undefined : fs.readFileSync(live.path);
+  const priorBody = live?.bytes;
   const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
   // A refused write disabled nothing, so a snapshot just retired is live again.
   const unretire = (): void => {
     if (retired !== null) unretireSnapshot(retired.from, retired.to);
   };
   atomicWriteFile(backup, text, { mode });
+  let written: WrittenFile;
   try {
     // The joined snapshot must still be the one read; a fresh one must not be
     // there yet (another disable of the same millisecond takes the same name).
-    atomicWriteFile(snapPath, snapshotBody, { mode, baseline: liveBaseline(snapPath, priorBody ?? "absent") });
+    written = atomicWriteFile(snapPath, snapshotBody, {
+      mode,
+      ...(priorBody === undefined ? newFile(snapPath) : { baseline: liveBaseline(snapPath, priorBody) }),
+    });
   } catch (err) {
     if (err instanceof LiveFileChangedError) unretire();
     throw err;
@@ -270,9 +274,10 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     atomicWriteFile(configPath, next, { mode, baseline: liveBaseline(configPath, bytes) });
   } catch (err) {
     const refused = err instanceof LiveFileChangedError;
+    // A refusal leaves no snapshot of units that were not disabled. This call's
+    // own file goes first, so that a retired one can have its name back.
+    if (refused && priorBody === undefined) removeOwnFile(written);
     if (refused) unretire();
-    // A refusal leaves no snapshot of units that were not disabled.
-    if (refused && priorBody === undefined) fs.rmSync(snapPath, { force: true });
     if (priorBody !== undefined) {
       try {
         // Only over this call's own merge: another disable's write is newer.

@@ -255,4 +255,32 @@ describe("codex gate disable: another run writes between this run's read and its
     expect(listCodexSnapshots(tmp)).toContain(spent);
     expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
   });
+
+  it("`gate enable` retiring the joined snapshot while a disable is merging into it refuses the disable", () => {
+    const installed = fs.readFileSync(configPath, "utf8");
+    const joined = disable("apply_patch", 1).snapshotPath;
+    during((p) => p.includes(".bak."), () => void codexGateEnable({ configPath }));
+
+    expect(() => disable("Bash", 2)).toThrow(
+      expect.objectContaining({
+        exitCode: 1,
+        message: `${joined} changed since harness read it; nothing was written to it, run the command again`,
+      }),
+    );
+
+    expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
+    expect(listCodexSnapshots(tmp)).toEqual([]);
+  });
+
+  // Both runs take the same millisecond, so the same snapshot name: the second
+  // retires the first's snapshot as spent and puts its own there.
+  it("a refused disable does not remove the snapshot another run of the same millisecond put at its name", () => {
+    const installed = fs.readFileSync(configPath, "utf8");
+    during((p) => p === configPath, () => void disable("Bash", 1));
+
+    expect(() => disable("apply_patch", 1)).toThrow(/changed since harness read it/);
+
+    codexGateEnable({ configPath });
+    expect(fs.readFileSync(configPath, "utf8")).toBe(installed);
+  });
 });

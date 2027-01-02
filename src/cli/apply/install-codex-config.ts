@@ -2,10 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseTomlDocument, TomlError } from "smol-toml";
-import { atomicWriteFile, type FileState } from "../../io/atomic-write.js";
+import { atomicWriteFile, removeOwnFile, type FileState, type WrittenFile } from "../../io/atomic-write.js";
 import { asPlainHarnessCommand } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { EX_FAIL, HarnessExitError } from "../exit-codes.js";
-import { liveBaseline, LiveFileChangedError } from "./live-file.js";
+import { liveBaseline, LiveFileChangedError, newFile } from "./live-file.js";
 // Import cycle: codex-snapshot.ts imports this module too. It is safe because
 // neither module touches the other's bindings at top level; they are used only
 // inside function bodies. Keep it that way (no top-level use of these three).
@@ -2448,12 +2448,19 @@ export function writeCodexConfigInstall(
     // write of the target itself (temp file plus rename) must.
     const backupBase = plan.linkPath ?? plan.configPath;
     const backupPath = `${backupBase}.harness-backup-${timestampForBackup(opts.now ?? new Date())}`;
-    atomicWriteFile(backupPath, plan.currentContent, { mode });
+    // Only a backup whose name was free is this call's to remove again.
+    let ownBackup: WrittenFile | undefined;
+    try {
+      ownBackup = atomicWriteFile(backupPath, plan.currentContent, { mode, ...newFile(backupPath) });
+    } catch (err) {
+      if (!(err instanceof LiveFileChangedError)) throw err;
+      atomicWriteFile(backupPath, plan.currentContent, { mode });
+    }
     try {
       atomicWriteFile(plan.configPath, plan.nextContent, write);
     } catch (err) {
       // A backup file dates the gate's snapshots, and this install rewrote nothing.
-      if (err instanceof LiveFileChangedError) fs.rmSync(backupPath, { force: true });
+      if (err instanceof LiveFileChangedError && ownBackup !== undefined) removeOwnFile(ownBackup);
       throw err;
     }
     result = { ...plan, backupPath, written: true };

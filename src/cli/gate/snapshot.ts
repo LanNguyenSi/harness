@@ -22,6 +22,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { renameToFreeName } from "../../io/atomic-write.js";
 import { unwrapGuardedHarnessCommand } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { kernelEntry, walkLinkChain } from "./link-chain.js";
 import { shellQuote } from "../shell-quote.js";
@@ -180,6 +181,7 @@ export function snapshotFieldProblem(
 export interface SnapshotReadOk {
   ok: true;
   snapshot: GateDisableSnapshot;
+  bytes: Buffer;
 }
 
 export interface SnapshotReadErr {
@@ -204,12 +206,13 @@ function hasRecordedTarget(recorded: unknown): boolean {
  * settings.json) and not re-validated against a hook schema.
  */
 export function readSnapshot(filePath: string): SnapshotReadOk | SnapshotReadErr {
-  let raw: string;
+  let bytes: Buffer;
   try {
-    raw = fs.readFileSync(filePath, "utf8");
+    bytes = fs.readFileSync(filePath);
   } catch (err) {
     return { ok: false, reason: `cannot read snapshot ${filePath}: ${(err as Error).message}` };
   }
+  const raw = bytes.toString("utf8");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -247,7 +250,7 @@ export function readSnapshot(filePath: string): SnapshotReadOk | SnapshotReadErr
   if (!Array.isArray(obj["removed"])) {
     return { ok: false, reason: `snapshot ${filePath} is missing array field "removed"` };
   }
-  return { ok: true, snapshot: obj as unknown as GateDisableSnapshot };
+  return { ok: true, snapshot: obj as unknown as GateDisableSnapshot, bytes };
 }
 
 /** The name a snapshot is renamed to once retired. The file stays for audit (the newest 5, see `../retention.ts`). */
@@ -278,7 +281,8 @@ export function supersedeSnapshot(snapPath: string, warn: (message: string) => v
  */
 export function unretireSnapshot(livePath: string, retiredPath: string): void {
   try {
-    fs.renameSync(retiredPath, livePath);
+    // Never over a snapshot another run has put at the live name since.
+    renameToFreeName(retiredPath, livePath);
   } catch {
     // The refusal being reported is the error worth showing.
   }
@@ -310,6 +314,8 @@ function pruneAfterRetire(retired: string, warn: (message: string) => void): voi
 export interface LiveSnapshot {
   path: string;
   snapshot: GateDisableSnapshot;
+  /** The bytes `snapshot` was parsed from: a merge writes only while the file still holds them. */
+  bytes: Buffer;
 }
 
 /** A live snapshot beside the target that was taken for another settings file. */
@@ -483,7 +489,7 @@ export function listLiveSnapshots(settingsPath: string): LiveSnapshotsResult {
         });
         continue;
       }
-      live.set(id, { path: file, snapshot: read.snapshot });
+      live.set(id, { path: file, snapshot: read.snapshot, bytes: read.bytes });
     }
   }
   const liveList = [...live.values()];

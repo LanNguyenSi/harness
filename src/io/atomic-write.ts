@@ -7,6 +7,39 @@ export interface AtomicWriteOptions {
   mode?: number;
   /** The read of a live file the content was computed from; see {@link assertUnchanged}. */
   baseline?: ReadBaseline;
+  /** For a file that must be new: a taken name is not overwritten, and this is the error then. */
+  exclusive?: () => Error;
+}
+
+/** The file a write put at `path`, for {@link removeOwnFile}. */
+export interface WrittenFile {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+/**
+ * Give `from` the name `to` only while that name is free: a hard link, which
+ * refuses a taken name. Where there are no hard links, a look and a rename.
+ * False when the name is taken; `from` then stays as it is.
+ */
+export function renameToFreeName(from: string, to: string): boolean {
+  try {
+    fs.linkSync(from, to);
+  } catch (err) {
+    // A dangling link at `to` is taken too, though nothing "exists" through it.
+    if ((err as NodeJS.ErrnoException).code === "EEXIST" || fs.existsSync(to)) return false;
+    fs.renameSync(from, to);
+    return true;
+  }
+  fs.unlinkSync(from);
+  return true;
+}
+
+/** Remove a written file only while its name still leads to it: another run may have taken the name since. */
+export function removeOwnFile(file: WrittenFile): void {
+  const now = fs.lstatSync(file.path, { bigint: true, throwIfNoEntry: false });
+  if (now !== undefined && now.dev === file.dev && now.ino === file.ino) fs.unlinkSync(file.path);
 }
 
 /** What a read of a file found: its bytes, no file at the path, or something that cannot be read. */
@@ -88,6 +121,11 @@ export function randomTempSuffix(): string {
  * file is removed and the target is not written. A write by another process
  * between that comparison and the rename is still overwritten.
  *
+ * With `options.exclusive` the temp file is linked into place instead
+ * ({@link renameToFreeName}), so a file already at `filePath` stays.
+ *
+ * Returns which file it put at `filePath`.
+ *
  * `suffix` is a seam for tests that plant a file at a chosen candidate name;
  * production callers never pass it.
  */
@@ -96,21 +134,26 @@ export function atomicWriteFile(
   content: string,
   options: AtomicWriteOptions = {},
   suffix: () => string = randomTempSuffix,
-): void {
+): WrittenFile {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(filePath);
   const tmpPath = path.join(dir, `.${base}.${process.pid}.${suffix()}.tmp`);
   const fd = fs.openSync(tmpPath, ATOMIC_WRITE_TEMP_FLAGS, options.mode ?? 0o600);
   try {
+    let written: WrittenFile;
     try {
       fs.writeSync(fd, content);
       fs.fsyncSync(fd);
+      const { dev, ino } = fs.fstatSync(fd, { bigint: true });
+      written = { path: filePath, dev, ino };
     } finally {
       fs.closeSync(fd);
     }
     if (options.baseline !== undefined) assertUnchanged(filePath, options.baseline);
-    fs.renameSync(tmpPath, filePath);
+    if (options.exclusive === undefined) fs.renameSync(tmpPath, filePath);
+    else if (!renameToFreeName(tmpPath, filePath)) throw options.exclusive();
+    return written;
   } catch (err) {
     try {
       fs.unlinkSync(tmpPath);
