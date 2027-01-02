@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { distUrl, expectBounded, mkfifo, runChild } from "../../_helpers/fifo-child.js";
 import { uninstall, UninstallError } from "../../../src/cli/uninstall/index.js";
 import { buildProgram } from "../../../src/cli/index.js";
 import { SNAPSHOT_MARKER_KEYS } from "../../../src/cli/uninstall/snapshot.js";
@@ -1064,7 +1064,13 @@ function copyPathFor(manifest: string): string {
 describe("uninstall — copies a present harness.yaml before the first write", () => {
   it("--apply copies the manifest byte-identical at mode 0600, same stamp as the settings backup, then removes the original", async () => {
     const manifest = path.join(homeDir, "harness.yaml");
-    const body = "version: 1\nenv: SECRET_VALUE\n";
+    // Trailing invalid UTF-8 bytes: a copy that reads or writes through a
+    // utf8 string would turn 0xff 0xfe into U+FFFD, so byte identity only
+    // holds if the copy is read and written as raw bytes.
+    const body = Buffer.concat([
+      Buffer.from("version: 1\nenv: SECRET_VALUE\n"),
+      Buffer.from([0xff, 0xfe]),
+    ]);
     fs.writeFileSync(manifest, body);
     fs.chmodSync(manifest, 0o644);
     writeSettings({
@@ -1076,7 +1082,7 @@ describe("uninstall — copies a present harness.yaml before the first write", (
 
     const copy = copyPathFor(manifest);
     expect(r.manifestBackupPath).toBe(copy);
-    expect(fs.readFileSync(copy, "utf8")).toBe(body);
+    expect(fs.readFileSync(copy).equals(body)).toBe(true);
     expect(fs.statSync(copy).mode & 0o777, copy).toBe(0o600);
     // Same stamp as the settings backup.
     expect(r.backupPath).toBe(`${settingsPath}${BACKUP_INFIX}${STAMP}`);
@@ -1105,6 +1111,42 @@ describe("uninstall — copies a present harness.yaml before the first write", (
     expect(fs.readFileSync(copy, "utf8")).toBe(body);
     expect(fs.statSync(copy).mode & 0o777, copy).toBe(0o600);
     expect(fs.existsSync(manifest)).toBe(false);
+  });
+
+  it("--apply copies a symlinked manifest beside the link (mode 0600) with the target's bytes, leaves the target alone, and still removes the manifest-declared MCP server", async () => {
+    // The manifest is a symlink into a directory outside the state root. The
+    // copy is read THROUGH the link (its current bytes are what --apply
+    // destroys) but sits beside the link, mirroring the apply target backup;
+    // --apply unlinks the link, never the target, and the manifest-declared
+    // MCP name (read through the link) is still torn down from settings.
+    const target = path.join(tmp, "elsewhere", "real-manifest.yaml");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const body = "tools:\n  mcp:\n    - name: custom-linked-mcp\n      command: x\n";
+    fs.writeFileSync(target, body);
+    fs.chmodSync(target, 0o644);
+    const manifest = path.join(homeDir, "harness.yaml");
+    fs.symlinkSync(target, manifest);
+    writeSettings({
+      mcpServers: { "custom-linked-mcp": { command: "x" }, foreign: { command: "f" } },
+    });
+
+    const r = await uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() });
+    if (r.mode !== "apply") throw new Error("expected apply");
+
+    // The copy is beside the LINK, byte-identical to the target's bytes, mode 0600.
+    const copy = copyPathFor(manifest);
+    expect(r.manifestBackupPath).toBe(copy);
+    expect(fs.readFileSync(copy).equals(Buffer.from(body, "utf8"))).toBe(true);
+    expect(fs.statSync(copy).mode & 0o777, copy).toBe(0o600);
+    // No copy was written beside the target: it mirrors the link, not its referent.
+    expect(fs.existsSync(copyPathFor(target))).toBe(false);
+    // --apply unlinks the link; the symlink target survives untouched.
+    expect(r.removedFiles).toContain(manifest);
+    expect(fs.existsSync(manifest)).toBe(false);
+    expect(fs.lstatSync(target).isFile()).toBe(true);
+    expect(fs.readFileSync(target, "utf8")).toBe(body);
+    // The MCP name known only through the (linked) manifest is still removed.
+    expect(readJson(settingsPath)["mcpServers"]).toEqual({ foreign: { command: "f" } });
   });
 
   it("takes the manifest copy on --apply even when there is no settings.json to rewrite", async () => {
@@ -1200,6 +1242,32 @@ describe("uninstall — a manifest copy that cannot be written aborts before any
     if (plant === "file") expect(fs.readFileSync(copy, "utf8")).toBe("PRE-EXISTING, MUST SURVIVE");
   });
 
+  // A regular-file manifest that cannot be read aborts in the copy step (it is
+  // refused there, wrapped in this verb's error type), before any write.
+  it.skipIf(process.getuid?.() === 0)("aborts when the manifest cannot be read, with settings.json and the manifest intact", async () => {
+    const manifest = path.join(homeDir, "harness.yaml");
+    fs.writeFileSync(manifest, "hand-written\n");
+    const before = writeSettingsAndSnapshot();
+    fs.chmodSync(manifest, 0o000);
+    try {
+      await expect(
+        uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() }),
+      ).rejects.toThrow(UninstallError);
+      await expect(
+        uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() }),
+      ).rejects.toThrow(/cannot read .*harness\.yaml/);
+    } finally {
+      fs.chmodSync(manifest, 0o600);
+    }
+
+    // Nothing was torn down: the manifest survives, settings.json unchanged,
+    // no settings backup/snapshot and no manifest copy written.
+    expect(fs.readFileSync(manifest, "utf8")).toBe("hand-written\n");
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(before);
+    expect(fs.existsSync(`${settingsPath}${BACKUP_INFIX}${STAMP}`)).toBe(false);
+    expect(listHome().some((n) => n.startsWith(`harness.yaml${BACKUP_INFIX}`))).toBe(false);
+  });
+
   function writeSettingsAndSnapshot(): string {
     const body = `${JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "harness policy intercept" }] }] } }, null, 2)}\n`;
     fs.writeFileSync(settingsPath, body);
@@ -1216,24 +1284,47 @@ describe("uninstall — a manifest copy that cannot be written aborts before any
 // A manifest that is not a regular file is refused before it is read (a FIFO
 // would block), and nothing is torn down. Needs mkfifo, so skipped on win32.
 describe.skipIf(process.platform === "win32")("uninstall — refuses a manifest that is not a regular file", () => {
-  it.each([
-    ["a directory", (m: string) => fs.mkdirSync(m)],
-    ["a FIFO", (m: string) => execFileSync("mkfifo", [m])],
-  ] as const)("refuses %s without reading it, and changes nothing", async (_label, plant) => {
-    const manifest = path.join(homeDir, "harness.yaml");
-    plant(manifest);
-    const body = `${JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "harness policy intercept" }] }] } }, null, 2)}\n`;
-    fs.writeFileSync(settingsPath, body);
-
-    await expect(uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() })).rejects.toThrow(
-      /is not a regular file/,
-    );
-
-    // Nothing torn down: settings.json unchanged, no settings backup or
-    // snapshot written, and no manifest copy created.
-    expect(fs.readFileSync(settingsPath, "utf8")).toBe(body);
+  const settingsBody = `${JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "harness policy intercept" }] }] } }, null, 2)}\n`;
+  function expectNothingTornDown(): void {
+    expect(fs.readFileSync(settingsPath, "utf8")).toBe(settingsBody);
     expect(fs.existsSync(`${settingsPath}${BACKUP_INFIX}${STAMP}`)).toBe(false);
     expect(listHome().some((n) => n.startsWith(`harness.yaml${BACKUP_INFIX}`))).toBe(false);
+  }
+
+  it("refuses a directory without reading it, and changes nothing", async () => {
+    const manifest = path.join(homeDir, "harness.yaml");
+    fs.mkdirSync(manifest);
+    fs.writeFileSync(settingsPath, settingsBody);
+
+    await expect(
+      uninstall({ homeDir, settingsPath, apply: true, now: NOW, mcpExec: execThrowsIfCalled() }),
+    ).rejects.toThrow(/is not a regular file/);
+
+    expectNothingTornDown();
+  });
+
+  // A FIFO read would block the test worker when the guard is missing, so this
+  // runs in a child under a kill timeout (needs `npm run build`, like the
+  // other FIFO tests).
+  it("refuses a FIFO without reading it and without hanging, and changes nothing", () => {
+    const manifest = path.join(homeDir, "harness.yaml");
+    mkfifo(manifest);
+    fs.writeFileSync(settingsPath, settingsBody);
+
+    const run = runChild(
+      `import(${JSON.stringify(distUrl("cli/uninstall/index.js"))}).then((m) =>` +
+        `m.uninstall({ homeDir: process.argv[1], settingsPath: process.argv[2], apply: true,` +
+        ` now: new Date(${NOW.getTime()}) })).then(` +
+        `() => console.log(JSON.stringify("wrote")),` +
+        ` (e) => console.log(JSON.stringify({ name: e.name, message: e.message })));`,
+      [homeDir, settingsPath],
+    );
+    expectBounded(run);
+    expect((run.value as { name?: string }).name).toBe("UninstallError");
+    expect(String((run.value as { message?: string }).message)).toMatch(/is not a regular file/);
+    expect(fs.lstatSync(manifest).isFIFO()).toBe(true);
+
+    expectNothingTornDown();
   });
 });
 
@@ -1288,9 +1379,22 @@ describe("uninstall — the copy is named in the output", () => {
     expect(findCopy()).toBeDefined();
   });
 
-  it("names no copy when there is no manifest", async () => {
-    const out = await runCli(["uninstall", "--home", homeDir, "--settings", settingsPath]);
+  it.each([
+    ["dry run", "list"],
+    ["--apply", "apply"],
+    ["--restore-from", "restore"],
+  ] as const)("names no copy with no manifest (%s)", async (_label, form) => {
+    let args = ["uninstall", "--home", homeDir, "--settings", settingsPath];
+    if (form === "apply") args = ["uninstall", "--apply", "--home", homeDir, "--settings", settingsPath];
+    if (form === "restore") {
+      const backupSource = path.join(homeDir, "settings.json.pre-harness-2026-05-11");
+      fs.writeFileSync(backupSource, `${JSON.stringify({ theme: "dark" }, null, 2)}\n`);
+      writeSettings({ theme: "dark" });
+      args = ["uninstall", "--restore-from", backupSource, "--home", homeDir, "--settings", settingsPath];
+    }
+    const out = await runCli(args);
     expect(out).not.toMatch(/harness\.yaml\.bak\.uninstall/);
     expect(out).not.toMatch(/manifest copy/);
+    expect(findCopy()).toBeUndefined();
   });
 });
