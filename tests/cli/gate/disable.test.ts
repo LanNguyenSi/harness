@@ -775,4 +775,29 @@ describe("gateDisable and the temp file a killed write left", () => {
     expect(r.mode).toBe("remove");
     expect(fs.existsSync(stale)).toBe(false);
   });
+
+  // `entry` (the file the link leads to) and `settingsPath` (the link) are two
+  // directories: a disable sweeps both, so a temp file of either spelling of
+  // the settings file goes before the disable writes. Sweeping only one leaves
+  // the other.
+  it("removes one beside a symlinked settings file and one beside the file it leads to", () => {
+    const realDir = path.join(tmp, "dotfiles");
+    fs.mkdirSync(realDir, { recursive: true });
+    const real = path.join(realDir, "settings.json");
+    fs.writeFileSync(
+      real,
+      `${JSON.stringify(
+        { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "harness pack hook pre-tool-use" }] }] } },
+        null,
+        2,
+      )}\n`,
+    );
+    fs.symlinkSync(real, settingsPath);
+    const atLink = plantStaleTempFile(settingsPath);
+    const atReal = plantStaleTempFile(real);
+    const r = gateDisable({ settingsPath, matcher: "Bash" });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(atLink)).toBe(false);
+    expect(fs.existsSync(atReal)).toBe(false);
+  });
 });

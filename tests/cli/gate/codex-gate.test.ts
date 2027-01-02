@@ -2603,4 +2603,45 @@ describe("the Codex gate and the temp file a killed write left", () => {
     expect(r.mode).toBe("no-snapshots");
     expect(fs.existsSync(stale)).toBe(false);
   });
+
+  // `configPath` (the resolved file) and `requestedPath` (the link the operator
+  // spelled) are two directories: the Codex gate sweeps both, so a temp file of
+  // either spelling of the config goes. Sweeping only one leaves the other.
+  it("disable removes one beside a symlinked config and one beside the file it leads to", () => {
+    const realDir = path.join(path.dirname(configPath), "real");
+    fs.mkdirSync(realDir, { recursive: true });
+    const real = path.join(realDir, "config.toml");
+    installConfig(real);
+    fs.symlinkSync(real, configPath);
+    const atLink = plantStaleTempFile(configPath);
+    const atReal = plantStaleTempFile(real);
+    const r = codexGateDisable({ configPath, matcher: "apply_patch", now: T0 });
+    expect(r.mode).toBe("remove");
+    expect(fs.existsSync(atLink)).toBe(false);
+    expect(fs.existsSync(atReal)).toBe(false);
+  });
+
+  // A temp file the sweep cannot remove is one retention warning that reaches
+  // the caller's sink, and the command still succeeds (the write that could
+  // not happen is not the sweep's job to fail on). A read-only directory makes
+  // the unlink fail; an enable with no snapshot writes nothing else. As root a
+  // directory is always writable, so the case has no subject there.
+  it.skipIf(process.getuid?.() === 0)(
+    "enable succeeds and warns, naming a temp file it cannot remove",
+    () => {
+      installConfig(configPath);
+      const stale = plantStaleTempFile(configPath);
+      const codexDir = path.dirname(configPath);
+      fs.chmodSync(codexDir, 0o500);
+      const warned: string[] = [];
+      try {
+        const r = codexGateEnable({ configPath, onWarning: (m) => warned.push(m) });
+        expect(r.mode).toBe("no-snapshots");
+        expect(fs.existsSync(stale)).toBe(true);
+        expect(warned.some((w) => w.includes(path.basename(stale)))).toBe(true);
+      } finally {
+        fs.chmodSync(codexDir, 0o755);
+      }
+    },
+  );
 });

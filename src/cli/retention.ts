@@ -43,6 +43,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseTempFileName } from "../io/atomic-write.js";
 import { escapeControlCharsForDisplay } from "../io/display-text.js";
+import {
+  SNAPSHOT_BASENAME_PREFIX as UNINSTALL_SNAPSHOT_PREFIX,
+  BACKUP_INFIX as UNINSTALL_BACKUP_INFIX,
+} from "./uninstall/snapshot.js";
 
 /** How many of each family stay: the newest five. The recovery hints in the
  * gate and apply messages name "the most recent" backup, which stays. */
@@ -337,13 +341,28 @@ function gateSnapshotStamp(name: string): number | null {
   return null;
 }
 
-/** Is `name` a file harness writes in the directory it sweeps: one the caller named, a dated backup of one of those, or a gate snapshot of either runtime? */
+/** The stamp of an uninstall settings-backup's name (`<base>.bak.uninstall.<stamp>`), or null. `harness uninstall --apply` writes it through a temp file beside the settings file (uninstall/index.ts), so a killed uninstall leaves its temp file for a later run. The stamp is the gate stamp (`toISOString` with `:` as `-`). */
+function uninstallBackupStamp(name: string, base: string): number | null {
+  const marker = `${base}${UNINSTALL_BACKUP_INFIX}`;
+  if (!name.startsWith(marker)) return null;
+  return stampMs(name.slice(marker.length), GATE_STAMP);
+}
+
+/** The stamp of an uninstall snapshot's name (`harness.uninstall.<stamp>.json`), or null. It carries no file name, so it is recognised by its own prefix; likewise written through a temp file by `harness uninstall --apply`. */
+function uninstallSnapshotStamp(name: string): number | null {
+  if (!name.startsWith(UNINSTALL_SNAPSHOT_PREFIX) || !name.endsWith(".json")) return null;
+  return stampMs(name.slice(UNINSTALL_SNAPSHOT_PREFIX.length, name.length - ".json".length), GATE_STAMP);
+}
+
+/** Is `name` a file harness writes in the directory it sweeps: one the caller named, a dated backup of one of those, a gate snapshot of either runtime, or one of the two names `harness uninstall --apply` writes beside the settings file (its `.bak.uninstall` backup and its `harness.uninstall` snapshot)? */
 function harnessWrittenName(name: string, writtenNames: readonly string[]): boolean {
   if (writtenNames.includes(name)) return true;
   for (const base of writtenNames) {
     if (datedBackupStamp(name, base, "bak") !== null) return true;
     if (datedBackupStamp(name, base, "harness-backup") !== null) return true;
+    if (uninstallBackupStamp(name, base) !== null) return true;
   }
+  if (uninstallSnapshotStamp(name) !== null) return true;
   return gateSnapshotStamp(name) !== null;
 }
 
@@ -364,7 +383,10 @@ function harnessWrittenName(name: string, writtenNames: readonly string[]): bool
  *
  *   - its name is exactly that form, and the name it carries is one harness
  *     writes in this directory: a `liveFiles` basename, a dated backup of one
- *     of them, or a gate snapshot of either runtime (retired ones included);
+ *     of them, a gate snapshot of either runtime (retired ones included), or
+ *     one of the two names `harness uninstall --apply` writes beside the
+ *     settings file (its `.bak.uninstall` backup and its `harness.uninstall`
+ *     snapshot);
  *   - the entry is a regular file by `lstat`: a link of that name, a directory
  *     or anything else stays, and since removal is `unlink` on the entry the
  *     listing named, nothing outside the directory can be reached through it;

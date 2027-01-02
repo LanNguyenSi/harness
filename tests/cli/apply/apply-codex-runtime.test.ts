@@ -289,6 +289,34 @@ describe("apply --runtime codex", () => {
     expect(fs.existsSync(stale)).toBe(false);
   });
 
+  // A symlinked config is reached through `linkPath` and resolved to
+  // `configPath`, two directories: an install sweeps both, so a temp file of
+  // either spelling of the config goes. An empty list, or one of the two
+  // alone, leaves the other.
+  it("removes the stale temp file beside a symlinked Codex config and beside its target", async () => {
+    writeManifestWithPack();
+    const realDir = path.join(tmpHome, "real");
+    fs.mkdirSync(realDir, { recursive: true });
+    const real = path.join(realDir, "config.toml");
+    fs.writeFileSync(real, 'model = "gpt-5.5"\n');
+    const codexConfig = path.join(tmpHome, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(codexConfig), { recursive: true });
+    fs.symlinkSync(real, codexConfig);
+    const atLink = plantStaleTempFile(codexConfig);
+    const atReal = plantStaleTempFile(real);
+
+    const result = await apply({
+      homeDir: tmpHome,
+      runtime: "codex",
+      installCodex: true,
+      now: new Date("2026-05-19T05:30:00.000Z"),
+    });
+
+    expect(result.codexConfigInstall?.written).toBe(true);
+    expect(fs.existsSync(atLink)).toBe(false);
+    expect(fs.existsSync(atReal)).toBe(false);
+  });
+
   it("installs the generated hook block into ~/.codex/config.toml and backs up the previous config", async () => {
     writeManifestWithPack();
     const codexConfig = path.join(tmpHome, ".codex", "config.toml");

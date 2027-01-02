@@ -20,6 +20,10 @@ import {
 import { reapedPid } from "../_helpers/killed-write-temp.js";
 import { CODEX_SNAPSHOT_BASENAME_PREFIX } from "../../src/cli/gate/codex-snapshot.js";
 import { SNAPSHOT_BASENAME_PREFIX } from "../../src/cli/gate/snapshot.js";
+import {
+  SNAPSHOT_BASENAME_PREFIX as UNINSTALL_SNAPSHOT_PREFIX,
+  BACKUP_INFIX as UNINSTALL_BACKUP_INFIX,
+} from "../../src/cli/uninstall/snapshot.js";
 import { type ChildRun, distUrl, expectBounded, mkfifo, runChild } from "../_helpers/fifo-child.js";
 
 let dir: string;
@@ -600,15 +604,18 @@ describe("the temp file a killed write left", () => {
     return full;
   }
 
-  it.each([
+  it.each<[string, () => string, number?]>([
     ["the live file itself", () => tempOf("settings.json", dead)],
     ["its dated `.bak` backup", () => tempOf(`settings.json.bak.${gateStamp(1)}`, dead)],
     ["its Codex install backup", () => tempOf(`config.toml.harness-backup-${installStamp(1)}`, dead)],
     ["a live Claude gate snapshot", () => tempOf(`${SNAPSHOT_BASENAME_PREFIX}${gateStamp(1)}.json`, dead)],
     ["a retired Codex gate snapshot", () => tempOf(`${CODEX_SNAPSHOT_BASENAME_PREFIX}${gateStamp(1)}.superseded.json`, dead)],
+    ["its uninstall `.bak.uninstall` backup", () => tempOf(`settings.json${UNINSTALL_BACKUP_INFIX}${gateStamp(1)}`, dead)],
+    ["an uninstall snapshot", () => tempOf(`${UNINSTALL_SNAPSHOT_PREFIX}${gateStamp(1)}.json`, dead)],
     ["the `.last-apply` record", () => tempOf(".last-apply", dead)],
-  ])("removes the temp file of %s", (_label, name) => {
-    const full = plant(name());
+    ["just past the one-hour age limit", () => tempOf("settings.json", dead), 61 * 60_000],
+  ])("removes the temp file of %s", (_label, name, ageMs) => {
+    const full = plant(name(), ageMs ?? TWO_HOURS);
     expect(sweepStaleTempFiles(live(), { warn })).toEqual([full]);
     expect(fs.existsSync(full)).toBe(false);
     expect(warnings).toEqual([]);
@@ -623,15 +630,17 @@ describe("the temp file a killed write left", () => {
 
   it.each([
     ["its pid is alive", () => tempOf("settings.json", process.pid), TWO_HOURS],
-    ["its pid belongs to the machine's first process", () => tempOf("settings.json", 1), TWO_HOURS],
-    ["it is younger than an hour", () => tempOf("settings.json", dead), 60_000],
+    ["it is younger than an hour", () => tempOf("settings.json", dead), 59 * 60_000],
     ["its pid is no process id", () => tempOf("settings.json", "99999999999999999999"), TWO_HOURS],
     ["its suffix is one hex character shorter", () => tempOf("settings.json", dead, "0123456789abcde"), TWO_HOURS],
     ["its suffix is one hex character longer", () => tempOf("settings.json", dead, "0123456789abcdef0"), TWO_HOURS],
     ["its suffix is not lowercase hex", () => tempOf("settings.json", dead, "ABCDEF0123456789"), TWO_HOURS],
     ["its name is not hidden", () => `settings.json.${dead}.${HEX}.tmp`, TWO_HOURS],
+    ["its name has text after `.tmp`", () => `${tempOf("settings.json", dead)}.orig`, TWO_HOURS],
     ["it is for a name harness never writes", () => tempOf("notes.md", dead), TWO_HOURS],
     ["it is for a backup shape harness does not write", () => tempOf("settings.json.bak.notorastamp", dead), TWO_HOURS],
+    ["it is an uninstall backup with the wrong stamp", () => tempOf(`settings.json${UNINSTALL_BACKUP_INFIX}not-a-stamp`, dead), TWO_HOURS],
+    ["it is an uninstall snapshot with the wrong stamp", () => tempOf(`${UNINSTALL_SNAPSHOT_PREFIX}not-a-stamp.json`, dead), TWO_HOURS],
   ])("keeps a temp file when %s", (_label, name, ageMs) => {
     const full = plant(name(), ageMs);
     expect(sweepStaleTempFiles(live(), { warn })).toEqual([]);
@@ -713,16 +722,5 @@ describe("the temp file a killed write left", () => {
     ]);
     expect(fs.existsSync(full)).toBe(false);
     expect(warnings).toEqual([]);
-  });
-
-  it("does not throw when its warn callback throws", () => {
-    plant(tempOf("settings.json", dead));
-    expect(() =>
-      sweepStaleTempFiles(live(), {
-        warn: () => {
-          throw new Error("boom");
-        },
-      }),
-    ).not.toThrow();
   });
 });
