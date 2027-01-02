@@ -3,7 +3,7 @@ type: module
 title: Codex runtime adapter
 description: "What harness's Codex runtime adapter is today: what harness apply --runtime codex emits and records, the installer's ownership boundaries for ~/.codex/config.toml, the remaining differences from the Claude Code target (--target exclusivity, the pack hooks' matchers), and the Codex wire format of the hooks that remain (the branch-protection and merge-guard blockers)."
 tags: [codex, runtime-adapter, parity, hooks]
-timestamp: 2027-01-02T07:13:21Z
+timestamp: 2027-01-02T07:34:03Z
 sources:
   - src/cli/apply/apply.ts
   - src/cli/apply/generate-codex-config.ts
