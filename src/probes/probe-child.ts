@@ -78,6 +78,8 @@ export async function within<T>(ms: number, done: Promise<T>): Promise<T | undef
 }
 
 const live = new Set<ChildProcess>();
+/** Releases that have not yet waited out their two event-loop turns. */
+let pendingReleases = 0;
 const END_SIGNALS = ["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"] as const;
 
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -115,17 +117,24 @@ function unlisten(): void {
   for (const signal of END_SIGNALS) process.off(signal, onEndSignal);
 }
 
+/** Remove the listeners, unless a child is live or a release is pending. */
+function unlistenWhenIdle(): void {
+  if (live.size === 0 && pendingReleases === 0) unlisten();
+}
+
 async function release(child: ChildProcess): Promise<void> {
   live.delete(child);
   // A signal that has arrived is handed out in the event loop's next poll, and
   // removing the last listener before that drops it: the process lives on. Two
   // turns, because after one the loop may not have polled yet (a release in a
   // poll callback). A signal that arrives between that poll and the removal is
-  // still dropped.
+  // still dropped. Each release waits its own two turns: an earlier one must
+  // not remove the listeners right after a later child was released.
+  pendingReleases += 1;
   await nextTurn();
   await nextTurn();
-  // A child started meanwhile needs the listeners.
-  if (live.size === 0) unlisten();
+  pendingReleases -= 1;
+  unlistenWhenIdle();
 }
 
 /** Start a probe child. Throws when `spawn` itself throws. */
@@ -142,7 +151,7 @@ export function startProbeChild(spec: ProbeChildSpec): ProbeChild {
       detached: process.platform !== "win32",
     });
   } catch (err) {
-    if (live.size === 0) unlisten();
+    unlistenWhenIdle();
     throw err;
   }
   live.add(child);

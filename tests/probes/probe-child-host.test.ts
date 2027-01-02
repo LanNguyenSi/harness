@@ -124,9 +124,15 @@ describe.skipIf(process.platform === "win32")("probe children of a signalled har
 
   /**
    * A host that probes `command` through the built library. `atRelease` makes
-   * it act while harness releases its first probe child, the only place where
-   * it takes a child out of a Set: "signal" signals the host itself, "next"
-   * starts a second probe of `next`.
+   * it act while harness releases a probe child. The hook sees a release as a
+   * child being taken out of a Set, so it depends on `live` in
+   * `src/probes/probe-child.ts` being a Set.
+   * - "signal": signals the host itself at the first release.
+   * - "next": starts a second probe of `next` at the first release.
+   * - "overlap": starts it two immediates after the first release, and signals
+   *   the host at the second release, before the first one has finished.
+   * - "then-start": signals the host at the first release and then starts the
+   *   probe of `next`.
    */
   function libraryHost(dir: string, command: string[], next?: string[]): string {
     const file = path.join(dir, "host.mjs");
@@ -143,14 +149,19 @@ const probe = (command) => new RealMcpProbe().call({
   name: "s", command, enabled: true, health: { verb: "ping", timeout_ms: 30000 },
 });
 let second;
+const startSecond = () => { second = probe(${JSON.stringify(next ?? null)}); };
 const remove = Set.prototype.delete;
-let released = false;
+let releases = 0;
 Set.prototype.delete = function (value) {
   const removed = remove.call(this, value);
-  if (atRelease && !released && value instanceof ChildProcess) {
-    released = true;
-    if (atRelease === "signal") process.kill(process.pid, signal);
-    else queueMicrotask(() => { second = probe(${JSON.stringify(next ?? null)}); });
+  if (atRelease && value instanceof ChildProcess) {
+    releases += 1;
+    const kill = () => process.kill(process.pid, signal);
+    if (releases === 1) {
+      if (atRelease === "signal" || atRelease === "then-start") kill();
+      if (atRelease === "next" || atRelease === "then-start") queueMicrotask(startSecond);
+      if (atRelease === "overlap") setImmediate(() => setImmediate(startSecond));
+    } else if (releases === 2 && atRelease === "overlap") kill();
   }
   return removed;
 };
@@ -186,12 +197,15 @@ process.stdout.write(JSON.stringify({ seen, kind: result.outcome.kind }));
     await until(() => !alive(pid), "the server to be gone");
   }, 40_000);
 
+  const unstartable = ["/nonexistent/harness-probe"];
   it.each([
-    { child: "that ran", command: [process.execPath, "-e", "process.exit(1)"] },
-    { child: "that could not be started", command: ["/nonexistent/harness-probe"] },
-  ])("a signal during the release of the last child, one $child, ends a library host", async (c) => {
+    { release: "of a child that ran", at: "signal", command: [process.execPath, "-e", "process.exit(1)"] },
+    { release: "of a child that could not be started", at: "signal", command: unstartable },
+    { release: "of the later of two children", at: "overlap", command: unstartable, next: unstartable },
+    { release: "before a start that throws", at: "then-start", command: unstartable, next: ["\0"] },
+  ])("a signal in the release $release ends a library host", async (c) => {
     const dir = tmpDir();
-    const host = start([libraryHost(dir, c.command), "none", "signal", "SIGTERM"], dir);
+    const host = start([libraryHost(dir, c.command, c.next), "none", c.at, "SIGTERM"], dir);
     expect(await host.ended, host.stderr()).toEqual({ code: null, signal: "SIGTERM" });
     expect(host.stdout()).toBe("");
   }, 30_000);
