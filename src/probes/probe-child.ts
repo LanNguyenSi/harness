@@ -11,9 +11,11 @@
 //
 // A detached child does not get the terminal's Ctrl-C, so while a child lives
 // SIGINT, SIGQUIT, SIGTERM and SIGHUP are forwarded as a SIGKILL of the live groups.
+// The listeners stay for two event-loop turns after the last child is released.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { finished } from "node:stream/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 /** How long a server has to exit after SIGTERM before its group gets SIGKILL. */
 const TERM_GRACE_MS = 2000;
@@ -113,8 +115,16 @@ function unlisten(): void {
   for (const signal of END_SIGNALS) process.off(signal, onEndSignal);
 }
 
-function release(child: ChildProcess): void {
+async function release(child: ChildProcess): Promise<void> {
   live.delete(child);
+  // A signal that has arrived is handed out in the event loop's next poll, and
+  // removing the last listener before that drops it: the process lives on. Two
+  // turns, because after one the loop may not have polled yet (a release in a
+  // poll callback). A signal that arrives between that poll and the removal is
+  // still dropped.
+  await nextTurn();
+  await nextTurn();
+  // A child started meanwhile needs the listeners.
   if (live.size === 0) unlisten();
 }
 
@@ -202,7 +212,7 @@ export function startProbeChild(spec: ProbeChildSpec): ProbeChild {
     }
     child.stdout?.destroy();
     child.stderr?.destroy();
-    release(child);
+    await release(child);
   }
 
   let ending: Promise<void> | undefined;
