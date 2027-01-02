@@ -23,6 +23,7 @@ import {
   CODEX_SNAPSHOT_TARGET,
   CODEX_SNAPSHOT_VERSION,
   codexConfigFlag,
+  codexConfigLacks,
   codexSnapshotPath,
   type CodexDisabledUnit,
   type CodexGateSnapshot,
@@ -35,7 +36,7 @@ import {
   spentCodexSnapshot,
   toGateError,
 } from "./codex-snapshot.js";
-import { backupPath, sha256Hex, unretireSnapshot } from "./snapshot.js";
+import { backupPath, keepSnapshotLive, sha256Hex, unretireSnapshot } from "./snapshot.js";
 
 export interface CodexGateDisableOptions {
   /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
@@ -208,6 +209,10 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     }
   }
 
+  // A failed write disabled nothing, so a snapshot just retired is live again.
+  const unretire = (): void => {
+    if (retired !== null) unretireSnapshot(retired.from, retired.to);
+  };
   const now = opts.now ?? new Date();
   const backup = backupPath(requestedPath, now);
   const mode = existingFileMode(configPath);
@@ -253,11 +258,12 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
   // unchanged config would name units that are still enabled.
   const priorBody = live?.bytes;
   const snapshotBody = `${JSON.stringify(snapshot, null, 2)}\n`;
-  // A refused write disabled nothing, so a snapshot just retired is live again.
-  const unretire = (): void => {
-    if (retired !== null) unretireSnapshot(retired.from, retired.to);
-  };
-  atomicWriteFile(backup, text, { mode });
+  try {
+    atomicWriteFile(backup, text, { mode });
+  } catch (err) {
+    unretire();
+    throw err;
+  }
   let written: WrittenFile;
   try {
     // The joined snapshot must still be the one read; a fresh one must not be
@@ -267,7 +273,7 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
       ...(priorBody === undefined ? newFile(snapPath) : { baseline: liveBaseline(snapPath, priorBody) }),
     });
   } catch (err) {
-    if (err instanceof LiveFileChangedError) unretire();
+    unretire();
     throw err;
   }
   try {
@@ -277,7 +283,7 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     // A refusal leaves no snapshot of units that were not disabled. This call's
     // own file goes first, so that a retired one can have its name back.
     if (refused && priorBody === undefined) removeOwnFile(written);
-    if (refused) unretire();
+    unretire();
     if (priorBody !== undefined) {
       try {
         // Only over this call's own merge: another disable's write is newer.
@@ -296,6 +302,20 @@ export function codexGateDisable(opts: CodexGateDisableOptions = {}): CodexGateD
     }
     throw err;
   }
+
+  // An enable that ran meanwhile may have retired the snapshot before the write above took the hooks out.
+  keepSnapshotLive(
+    snapPath,
+    snapshotBody,
+    { mode },
+    () => codexConfigLacks(configPath, neutralised),
+    (reason) =>
+      new GateDisableError(
+        `disabled ${neutralised.length} hook unit(s) in ${requestedPath}, but a \`gate enable\` retired the snapshot ` +
+          `${snapPath} meanwhile and it cannot be written back (${reason}). Put the hooks back by hand from ` +
+          `${backup}, the config as it was before this disable.`,
+      ),
+  );
 
   return {
     mode: "remove",

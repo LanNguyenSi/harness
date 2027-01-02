@@ -22,7 +22,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { renameToFreeName } from "../../io/atomic-write.js";
+import { atomicWriteFile, renameToFreeName } from "../../io/atomic-write.js";
+import { LiveFileChangedError, newFile } from "../apply/live-file.js";
 import { unwrapGuardedHarnessCommand } from "../../policy-packs/builtin/guarded-harness-command.js";
 import { kernelEntry, walkLinkChain } from "./link-chain.js";
 import { shellQuote } from "../shell-quote.js";
@@ -288,12 +289,91 @@ export function unretireSnapshot(livePath: string, retiredPath: string): void {
   }
 }
 
-/** Retire `snapPath` (rename it, keep it for audit, newest 5) and return the new path. `warn` is the caller's sink for retention problems (see `supersedeSnapshot`). */
-export function retireSnapshot(snapPath: string, warn: (message: string) => void): string {
+/**
+ * Retire `snapPath` (rename it, keep it for audit, newest 5) and return the new path. `warn` is the caller's sink
+ * for retention problems (see `supersedeSnapshot`). `afterRename` runs between the rename and the retention, which
+ * removes the backups only the retired snapshot names: a throw from it skips the retention.
+ */
+export function retireSnapshot(
+  snapPath: string,
+  warn: (message: string) => void,
+  afterRename?: (retired: string) => void,
+): string {
   const to = retiredSnapshotPath(snapPath);
   fs.renameSync(snapPath, to);
+  afterRename?.(to);
   pruneAfterRetire(to, warn);
   return to;
+}
+
+// A disable and an enable of one file that run at the same time take no lock. Each checks after its second step
+// what the other may have done meanwhile: the disable after its live write (`keepSnapshotLive`), the enable
+// after its rename (`giveNameBack`). Whichever of the two steps comes last sees the other.
+
+/**
+ * The disable's check, after its live write: when its snapshot is gone from `snapPath` and the live file still
+ * lacks what the call took out (`lacks`), `body` is written back. A file already at the name stays.
+ */
+export function keepSnapshotLive(
+  snapPath: string,
+  body: string,
+  options: { mode?: number },
+  lacks: () => boolean,
+  failed: (reason: string) => Error,
+): void {
+  // The name first: a snapshot that is still there needs no look at the file, and a file that holds everything
+  // again (the enable applied the snapshot) needs no snapshot.
+  if (fs.existsSync(snapPath) || !lacks()) return;
+  try {
+    atomicWriteFile(snapPath, body, { ...options, ...newFile(snapPath) });
+  } catch (err) {
+    if (!(err instanceof LiveFileChangedError)) throw failed((err as Error).message);
+  }
+}
+
+/**
+ * Whether the settings file lacks a group of `snapshot`: no unchanged copy of it, and, without `force` (which
+ * takes a group with the same event and matcher as back), a changed one counts too. A file that cannot be read
+ * or parsed counts as lacking, so a snapshot is kept rather than lost.
+ */
+export function settingsLack(entry: string, snapshot: GateDisableSnapshot, force: boolean): boolean {
+  try {
+    const parsed = parseSettingsHooks(JSON.parse(fs.readFileSync(entry, "utf8")) as Record<string, unknown>);
+    if (!parsed.ok) return true;
+    const plan = planRestore(parsed.hooks, snapshot);
+    return plan.restored.length > 0 || (!force && plan.changed.length > 0);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The enable's give-back: the retired snapshot gets `livePath` again, never over another file. A file at the name
+ * with the same bytes (the disable wrote it back first) counts as given back.
+ */
+export function giveNameBack(livePath: string, retiredPath: string): boolean {
+  try {
+    return renameToFreeName(retiredPath, livePath) || fs.readFileSync(livePath).equals(fs.readFileSync(retiredPath));
+  } catch {
+    return false;
+  }
+}
+
+/** What `gate enable` says when its check finds that a disable ran while it did. `done` is what the call did before. */
+export function disableRanMeanwhileText(
+  done: string,
+  livePath: string,
+  retiredPath: string,
+  givenBack: boolean,
+  again: string,
+): string {
+  return (
+    `${done}, but a \`gate disable\` ran meanwhile and hooks the snapshot names are off. ` +
+    (givenBack
+      ? `The snapshot ${livePath} is live again: run \`${again}\` again.`
+      : `The snapshot could not be given its name ${livePath} back; ${retiredPath} holds the hooks. Once that name ` +
+        `is free, rename ${retiredPath} to it and run \`${again}\` again.`)
+  );
 }
 
 /**

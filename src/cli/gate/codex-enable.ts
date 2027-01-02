@@ -18,11 +18,14 @@ import {
 import { atomicWriteFile } from "../../io/atomic-write.js";
 import { liveBaseline } from "../apply/live-file.js";
 import {
+  codexConfigFlag,
   codexSnapshotExits,
   type CodexRetiredSnapshot,
+  codexUnitsOff,
   type ForeignCodexSnapshot,
   latestInstall,
   planCodexRestore,
+  readCodexSnapshot,
   readLiveCodexSnapshots,
   resolveCodexConfig,
   retireCodexSnapshot,
@@ -30,7 +33,7 @@ import {
   toGateError,
 } from "./codex-snapshot.js";
 import { GateEnableError } from "./enable.js";
-import { backupPath, sha256Hex } from "./snapshot.js";
+import { backupPath, disableRanMeanwhileText, giveNameBack, sha256Hex } from "./snapshot.js";
 
 export interface CodexGateEnableOptions {
   /** Receives each retention problem (`../retention.ts`) as it happens, so a caller that prints it keeps it when this call throws later; the result's `warnings` carries the same raw lines. */
@@ -86,6 +89,31 @@ function readBlock(
     return readCodexManagedHookUnits(text, configPath);
   } catch (err) {
     throw toGateError(err, (m) => new GateEnableError(m), namedPath);
+  }
+}
+
+/**
+ * The enable's check after its rename: whether units of the retired snapshot (the file on disk: a merged disable
+ * may have replaced the one this call read) are still off. A snapshot an install has superseded stays retired.
+ * A snapshot or config that cannot be read counts as still off.
+ */
+function stillOff(retiredPath: string, requestedPath: string, configPath: string): boolean {
+  const onDisk = readCodexSnapshot(retiredPath);
+  if (!onDisk.ok) return true;
+  try {
+    const text = fs.readFileSync(configPath, "utf8");
+    const block = readCodexManagedHookUnits(text, configPath);
+    const { retire } = spentCodexSnapshot(
+      onDisk.snapshot,
+      sha256Hex(text),
+      block?.units ?? null,
+      latestInstall(requestedPath, configPath),
+      block?.generation ?? null,
+    );
+    if (retire?.installBackup !== undefined || retire?.generation !== undefined) return false;
+    return codexUnitsOff(block?.units ?? null, onDisk.snapshot.neutralised);
+  } catch {
+    return true;
   }
 }
 
@@ -204,6 +232,20 @@ export function codexGateEnable(opts: CodexGateEnableOptions = {}): CodexGateEna
       },
       done,
       backup !== undefined ? [backup] : [],
+      (retiredPath) => {
+        if (!stillOff(retiredPath, requestedPath, configPath)) return;
+        throw new GateEnableError(
+          disableRanMeanwhileText(
+            backup !== undefined
+              ? `restored ${restoredCount} hook unit(s) into ${requestedPath}`
+              : `${requestedPath} needed no write`,
+            live.path,
+            retiredPath,
+            giveNameBack(live.path, retiredPath),
+            `harness gate enable --runtime codex${opts.force ? " --force" : ""}${codexConfigFlag(namedPath)}`,
+          ),
+        );
+      },
     );
     retired = { from: live.path, to, ...retire };
   }
